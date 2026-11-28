@@ -29,10 +29,12 @@ pub async fn backend_health(provider_manager: web::Data<Arc<ProviderManager>>) -
             "backend": "Backend is reachable"
         })),
         Err(e) => {
-            let err_msg = format!("{}", e);
+            // The error includes the backend URL — keep it in the server
+            // log, not in the API response.
+            eprintln!("backend health check failed: {}", e);
             HttpResponse::ServiceUnavailable().json(serde_json::json!({
                 "status": "error",
-                "backend": err_msg
+                "backend": "Backend is not reachable"
             }))
         }
     }
@@ -71,7 +73,7 @@ pub async fn get_frontend_settings(args: web::Data<Arc<Args>>) -> impl Responder
         "chunkSize": args.chunk_size,
         "filesTranslation": false,
         "frontendTimeout": 1000,
-        "keyRequired": false,
+        "keyRequired": !args.api_key.is_empty(),
         "language": {
             "source": {
                 "code": "auto",
@@ -83,6 +85,7 @@ pub async fn get_frontend_settings(args: web::Data<Arc<Args>>) -> impl Responder
             }
         },
         "tone": ["neutral", "formal", "informal"],
+        "translationSyntax": args.translation_syntax.to_string(),
         "suggestions": false,
         "supportedFilesFormat": []
     }))

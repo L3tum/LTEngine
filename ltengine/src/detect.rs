@@ -1,6 +1,7 @@
 //! Language detection endpoint.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
+use futures::future;
 use std::sync::Arc;
 
 use crate::cli::Args;
@@ -21,9 +22,9 @@ pub async fn detect(
 
     let q = body.q.as_ref().expect("q was validated by check_params");
 
-    let detector = if args.llm_detect {
+    let detector: Box<dyn crate::detection::LanguageDetector> = if args.llm_detect {
         if let Some(pm) = provider_manager {
-            create_detector(&args, &pm)
+            create_detector(&args, args.translation_syntax, &pm)
         } else {
             return Err(ErrorResponse {
                 error: "Provider manager not available; cannot use LLM detection".to_string(),
@@ -33,15 +34,38 @@ pub async fn detect(
     } else {
         Box::new(crate::detection::WhatlangDetector)
     };
+    let detector = Arc::new(detector);
 
-    let mut results = Vec::new();
-    for text in q.as_slice() {
-        let d = detector.detect(text).await;
-        results.push(serde_json::json!({
-            "language": d.language.code,
-            "confidence": d.confidence,
-        }));
-    }
+    // Texts run in parallel (bounded by the same semaphore discipline as
+    // /translate — with --llm-detect each call is a full backend
+    // round-trip, so a serial loop would serialize N round-trips for an
+    // N-text batch). join_all preserves input order, so `result[i]`
+    // corresponds to `q[i]`.
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(args.max_parallel));
+    let detect_futures: Vec<_> = q
+        .as_slice()
+        .iter()
+        .map(|text| {
+            let detector = Arc::clone(&detector);
+            let semaphore = Arc::clone(&semaphore);
+            let text = text.clone();
+            async move {
+                let _permit = semaphore.acquire().await;
+                detector.detect(&text).await
+            }
+        })
+        .collect();
+    let detected = future::join_all(detect_futures).await;
+
+    let results = detected
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "language": d.language.code,
+                "confidence": d.confidence
+            })
+        })
+        .collect();
 
     Ok(HttpResponse::Ok().json(serde_json::Value::Array(results)))
 }

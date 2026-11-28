@@ -13,6 +13,8 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 use tokio::time::sleep;
 
+use crate::prompt::Prompt;
+
 /// Result of checking model availability on the backend.
 enum ModelAvailability {
     /// Backend is reachable and the requested model is available.
@@ -80,12 +82,12 @@ impl Default for ProviderConfig {
     }
 }
 
-/// A backend that can translate text via system + user prompts.
+/// A backend that can translate text via a rendered prompt.
 #[async_trait::async_trait]
 pub trait TranslateProvider: Send + Sync {
-    /// Translate the given system and user prompts, returning the model's response with
+    /// Translate using the given prompt, returning the model's response with
     /// optional backend timing information.
-    async fn translate(&self, system: &str, user: &str) -> Result<TranslationResult>;
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult>;
 
     /// Quick connectivity check without consuming a translation.
     /// Returns Ok(()) if the backend is reachable.
@@ -268,11 +270,14 @@ impl ProviderManager {
                 );
                 sleep(delay).await;
             } else {
-                return Err(anyhow!(
-                    "Failed to create provider after {} attempts. Backend may be unreachable or model '{}' not available.",
-                    max_attempts,
-                    self.model
-                ));
+                // Typed Retryable (not a bare string) so a backend-down
+                // state reports the same client-facing message whether the
+                // provider was alive when the call failed or had to be
+                // (re)created first: "Backend temporarily unavailable".
+                return Err(anyhow!(BackendError::Retryable(format!(
+                    "Failed to create provider after {} attempts; backend may be unreachable or model '{}' not available",
+                    max_attempts, self.model
+                ))));
             }
         }
     }
@@ -300,7 +305,7 @@ impl ProviderManager {
     /// If the provider is None, attempts to create it (with its own retry logic), then
     /// translates with retry.
     /// Returns the translated text along with optional backend timing information.
-    pub async fn translate(&self, system: &str, user: &str) -> Result<TranslationResult> {
+    pub async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult> {
         // Get or create the provider (with thundering-herd protection)
         let provider = self.get_or_create_provider().await?;
 
@@ -310,7 +315,7 @@ impl ProviderManager {
 
         loop {
             attempt += 1;
-            match provider.translate(system, user).await {
+            match provider.translate(prompt).await {
                 Ok(result) => return Ok(result),
                 Err(e) => {
                     // Check if the error is retryable

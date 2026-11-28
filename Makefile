@@ -1,7 +1,7 @@
 # LTEngine — Quality & Development Makefile
 # Run with `make` or `make <target>`
 
-.PHONY: check fmt clippy test miri deny all
+.PHONY: check fmt clippy test test-js miri deny smoke all
 
 # Quick pre-commit checks
 check:
@@ -19,6 +19,19 @@ clippy:
 test:
 	cargo test --all-targets
 
+# Frontend pure-helper tests (inst-trans.js) — requires Node.js >= 18
+test-js:
+	node --test ltengine/resources/static/inst-trans.test.js
+
+# Browser-level smoke test (jsdom): starts a debug build on SMOKE_PORT,
+# waits for /health, clicks through the frontend nav (CSP regression
+# guard), and kills the server. Requires Node.js >= 18 and `npm install`
+# inside smoke/ (fetches jsdom).
+SMOKE_PORT ?= 5052
+
+smoke:
+	sh smoke/run.sh $(SMOKE_PORT)
+
 # MIRI — detects undefined behavior (slow, needs nightly toolchain + miri component)
 # All tests use mocks — no real network calls needed, so isolation is safe
 miri:
@@ -29,7 +42,9 @@ deny:
 	cargo deny check licenses advisories ban
 
 # Full pre-merge check suite
-all: check fmt-check clippy test deny
+# (note: `make smoke` is a separate, slower browser-level check — run it
+# after test-js when touching frontend resources)
+all: check fmt-check clippy test test-js deny
 
 # Build for release (static musl binary)
 build-release:

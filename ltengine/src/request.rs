@@ -2,11 +2,13 @@
 
 use actix_multipart::form::{MultipartForm, text::Text as MPText};
 use actix_web::{FromRequest, HttpRequest, http::header, web};
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cli::Args;
 use crate::error_response::ErrorResponse;
+use crate::prompt::TranslationSyntax;
 
 /// Represents either a single query string or a batch of strings.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -36,9 +38,10 @@ impl QueryText {
         items.is_empty() || items.iter().any(|q| q.trim().is_empty())
     }
 
-    /// Total character length of all items.
+    /// Total character length of all items (characters, not bytes — so CJK
+    /// text counts one per character, matching `--chunk-size` semantics).
     pub fn total_len(&self) -> usize {
-        self.as_slice().iter().map(String::len).sum()
+        self.as_slice().iter().map(|s| s.chars().count()).sum()
     }
 
     /// Build the response shape for translated text (string or array).
@@ -70,16 +73,60 @@ impl QueryText {
 }
 
 /// Full translation request body (JSON, form, or multipart).
+///
+/// ### `q` composition semantics
+///
+/// `q` is interpreted relative to the effective `syntax`:
+///
+/// * `syntax = "default"` — `q` is always the raw source text.
+/// * `syntax = "index-translate"` — `q` is the raw source text, inserted
+///   verbatim beneath the generic Chinese instruction line
+///   (`请将以下{source}文本翻译为{target}，…`) — directly, or inside the
+///   instTrans constraint scaffold when the first-class
+///   `inst_trans_hard` / `inst_trans_soft` / `inst_trans_genre` fields are
+///   set (server-assembled and validated against the chunk/character
+///   limits).
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TranslateRequest {
+    /// Source text to translate (string or string array).
+    /// With `syntax = "index-translate"` this is the raw source text, which
+    /// the server inserts verbatim beneath the instruction line.
     pub q: Option<QueryText>,
+    /// Source language code (e.g. "en", "zh"), or "auto" for
+    /// server-side language detection.
     pub source: Option<String>,
+    /// Target language code (e.g. "zh", "en").
     pub target: Option<String>,
+    /// Output format: "text" or "html" (html instructs the backend to
+    /// preserve HTML tags/elements).
     pub format: Option<String>,
+    /// Tone: "formal", "informal", or "neutral" (default syntax only —
+    /// the index-translate syntax ignores tone).
     pub tone: Option<String>,
+    /// Prompt format ("translation syntax"): "default" or
+    /// "index-translate" (see `check_syntax`); falls back to the
+    /// server-level `--translation-syntax` when absent.
+    pub syntax: Option<String>,
+    /// instTrans hard constraints (硬性要求), one per line.
+    /// Requires `syntax = "index-translate"`; single (non-batch) `q` only.
+    pub inst_trans_hard: Option<String>,
+    /// instTrans soft constraints (注意), one per line.
+    pub inst_trans_soft: Option<String>,
+    /// instTrans genre (文体); empty/absent falls back to "文本".
+    pub inst_trans_genre: Option<String>,
+    /// API key sent to the server for authentication (required when the
+    /// server runs with `--api-key`; rejected with 403 on mismatch).
     pub api_key: Option<String>,
+    /// Requested number of alternative translations. Accepted for
+    /// LibreTranslate API compatibility: when > 0 the response carries an
+    /// (empty) `alternatives` array — multiple alternatives are not
+    /// produced.
     pub alternatives: Option<u32>,
+    /// Include cleanup statistics (removed/replaced character counts) in
+    /// the response.
     pub enable_cleanup_reporting: Option<bool>,
+    /// Include performance timings (detection/translation/cleanup phases)
+    /// in the response.
     pub enable_performance_reporting: Option<bool>,
 }
 
@@ -91,6 +138,10 @@ pub struct MPTranslateRequest {
     pub target: Option<MPText<String>>,
     pub format: Option<MPText<String>>,
     pub tone: Option<MPText<String>>,
+    pub syntax: Option<MPText<String>>,
+    pub inst_trans_hard: Option<MPText<String>>,
+    pub inst_trans_soft: Option<MPText<String>>,
+    pub inst_trans_genre: Option<MPText<String>>,
     pub api_key: Option<MPText<String>>,
     pub alternatives: Option<MPText<u32>>,
     pub enable_cleanup_reporting: Option<MPText<String>>,
@@ -111,6 +162,10 @@ impl MPTranslateRequest {
             target: self.target.map(|v| v.into_inner()),
             format: self.format.map(|v| v.into_inner()),
             tone: self.tone.map(|v| v.into_inner()),
+            syntax: self.syntax.map(|v| v.into_inner()),
+            inst_trans_hard: self.inst_trans_hard.map(|v| v.into_inner()),
+            inst_trans_soft: self.inst_trans_soft.map(|v| v.into_inner()),
+            inst_trans_genre: self.inst_trans_genre.map(|v| v.into_inner()),
             api_key: self.api_key.map(|v| v.into_inner()),
             alternatives: self.alternatives.map(|v| v.into_inner()),
             enable_cleanup_reporting: self
@@ -166,7 +221,7 @@ pub fn check_params(
     body: &TranslateRequest,
     args: &Args,
     required_params: &[(&str, &Option<String>)],
-) -> Result<bool, ErrorResponse> {
+) -> Result<(), ErrorResponse> {
     // Validate q separately because JSON can provide either a scalar string or a batch array.
     let q = body.q.as_ref().ok_or_else(|| ErrorResponse {
         error: "Invalid request: missing q parameter".to_string(),
@@ -232,7 +287,7 @@ pub fn check_params(
         });
     }
 
-    Ok(true)
+    Ok(())
 }
 
 /// Validate the format parameter (text or html).
@@ -244,4 +299,23 @@ pub fn check_format(format: &str) -> Result<(), ErrorResponse> {
             status: 400,
         }),
     }
+}
+
+/// Validate and parse the syntax parameter (default or index-translate).
+///
+/// The supported-values list in the error message is derived from the
+/// `TranslationSyntax` enum's wire values (built only when a request
+/// actually sends an invalid value), so it cannot drift from the enum.
+pub fn check_syntax(syntax: &str) -> Result<TranslationSyntax, ErrorResponse> {
+    TranslationSyntax::from_str(syntax, false).map_err(|_| {
+        let supported = TranslationSyntax::value_variants()
+            .iter()
+            .map(TranslationSyntax::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        ErrorResponse {
+            error: format!("Invalid syntax. Supported syntaxes: {supported}"),
+            status: 400,
+        }
+    })
 }

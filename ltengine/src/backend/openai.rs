@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::{BackendError, TranslateProvider};
+use crate::prompt::Prompt;
 
 /// Flexible backend timing data (e.g., from llama.cpp).
 /// Captures arbitrary timing keys like prompt_n, predicted_ms, etc.
@@ -47,6 +48,34 @@ pub struct OpenAiProvider {
     base_url: String,
     model: String,
     api_key: Option<String>,
+}
+
+/// Build the JSON request payload for the OpenAI-compatible
+/// `/v1/chat/completions` endpoint.
+///
+/// The system message is included only when `prompt.system` is `Some`, and
+/// the `temperature` key is included only when `prompt.temperature` is `Some`.
+pub(crate) fn build_payload(model: &str, prompt: &Prompt) -> serde_json::Value {
+    let mut messages = Vec::with_capacity(2);
+    if let Some(system) = &prompt.system {
+        messages.push(serde_json::json!({
+            "role": "system",
+            "content": system,
+        }));
+    }
+    messages.push(serde_json::json!({
+        "role": "user",
+        "content": prompt.user,
+    }));
+
+    let mut payload = serde_json::json!({
+        "model": model,
+        "messages": messages,
+    });
+    if let Some(temperature) = prompt.temperature {
+        payload["temperature"] = serde_json::json!(temperature);
+    }
+    payload
 }
 
 impl OpenAiProvider {
@@ -181,16 +210,13 @@ impl TranslateProvider for OpenAiProvider {
 
     /// Send a single translation request to the backend. No retry — retry is handled by ProviderManager.
     /// Returns the translated text with optional backend timing information, or a `BackendError` (retryable or not).
-    async fn translate(&self, system: &str, user: &str) -> Result<TranslationResult> {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult> {
         let url = format!("{}/v1/chat/completions", self.base_url);
 
-        let mut request = self.client.post(&url).json(&serde_json::json!({
-            "model": &self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ]
-        }));
+        let mut request = self
+            .client
+            .post(&url)
+            .json(&build_payload(&self.model, prompt));
 
         if let Some(key) = &self.api_key {
             request = request.header("Authorization", format!("Bearer {}", key));

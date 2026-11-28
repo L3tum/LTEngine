@@ -23,13 +23,19 @@ pub trait LanguageDetector: Send + Sync {
 /// Returns the matched Language if found, otherwise None.
 ///
 /// This is used to parse LLM responses for language detection.
-/// Only strips quotes and parentheses around the language string (not all punctuation),
-/// so parenthetical language names like "Portuguese (Brazil)" still match correctly.
+/// Strips at most ONE layer of surrounding quotes or parentheses (the
+/// model sometimes wraps the whole answer: `"English"`, `(English)`), but
+/// NOT parentheticals that are part of the language name itself —
+/// `Portuguese (Brazil)` is a supported language's own display name, and
+/// its trailing paren must survive so the name match succeeds.
 pub fn match_language(response: &str) -> Option<&'static Language> {
-    // Trim, then strip only quotes and parentheses around the language name/code
-    let cleaned = response
+    // Trim, then strip one layer of surrounding quotes/parens if present.
+    let trimmed = response.trim();
+    let cleaned = trimmed
+        .strip_prefix(['"', '\'', '('])
+        .and_then(|s| s.strip_suffix(['"', '\'', ')']))
+        .unwrap_or(trimmed)
         .trim()
-        .trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '(' || c == ')')
         .to_lowercase();
 
     // Try matching by name first (case-insensitive, full name including parentheticals)
@@ -98,11 +104,25 @@ impl LanguageDetector for WhatlangDetector {
 /// falling back to whatlang if the LLM is unreachable or returns no match.
 pub struct LlmDetector {
     provider_manager: std::sync::Arc<ProviderManager>,
+    /// Syntax of the request being detected — selects the detection
+    /// prompt's instruction language so the prompt stays in-distribution
+    /// for the model family (see
+    /// [`PromptBuilder::build_detect_prompt`]). On /translate this is the
+    /// request's EFFECTIVE syntax (per-request override if present, else
+    /// the server-level setting); on /detect it is the server-level
+    /// setting (the endpoint has no per-request syntax field).
+    syntax: crate::prompt::TranslationSyntax,
 }
 
 impl LlmDetector {
-    pub fn new(provider_manager: std::sync::Arc<ProviderManager>) -> Self {
-        Self { provider_manager }
+    pub fn new(
+        provider_manager: std::sync::Arc<ProviderManager>,
+        syntax: crate::prompt::TranslationSyntax,
+    ) -> Self {
+        Self {
+            provider_manager,
+            syntax,
+        }
     }
 }
 
@@ -110,28 +130,41 @@ impl LlmDetector {
 impl LanguageDetector for LlmDetector {
     async fn detect(&self, text: &str) -> LangDetect {
         let start = Instant::now();
-        let pb = PromptBuilder::new();
+        let mut pb = PromptBuilder::new();
+        pb.set_syntax(self.syntax);
         let prompt = pb.build_detect_prompt(text);
 
-        let mut detection = match self
-            .provider_manager
-            .translate(&prompt.system, &prompt.user)
-            .await
-        {
+        let mut detection = match self.provider_manager.translate(&prompt).await {
             Ok(result) => {
-                if let Some((lang, confidence)) = parse_detection_response(&result.text) {
-                    LangDetect {
-                        language: lang,
-                        confidence,
-                        detect_time_ms: 0, // placeholder, will be overwritten
+                // Thinking models wrap the answer in a think block (same as
+                // the translation path); strip it before parsing, otherwise
+                // every LLM detection on such a model falls back to whatlang.
+                // Thinking-strip choke point (StrippedResponse::payload):
+                // an opening tag without a closing tag means a truncated
+                // answer — fall back to whatlang as well.
+                match crate::postprocess::strip_thinking_block(&result.text).payload() {
+                    Some(stripped) => {
+                        if let Some((lang, confidence)) = parse_detection_response(stripped) {
+                            LangDetect {
+                                language: lang,
+                                confidence,
+                                detect_time_ms: 0, // placeholder, will be overwritten
+                            }
+                        } else {
+                            // LLM returned text we couldn't match — fallback to whatlang
+                            eprintln!(
+                                "LLM detection returned unparseable response ('{}'), falling back to whatlang",
+                                stripped
+                            );
+                            crate::languages::detect_lang(text)
+                        }
                     }
-                } else {
-                    // LLM returned text we couldn't match — fallback to whatlang
-                    eprintln!(
-                        "LLM detection returned unparseable response ('{}'), falling back to whatlang",
-                        result.text
-                    );
-                    crate::languages::detect_lang(text)
+                    None => {
+                        eprintln!(
+                            "LLM detection response was truncated (unclosed thinking block), falling back to whatlang"
+                        );
+                        crate::languages::detect_lang(text)
+                    }
                 }
             }
             Err(e) => {
@@ -145,12 +178,18 @@ impl LanguageDetector for LlmDetector {
 }
 
 /// Factory function to create the appropriate language detector based on arguments.
+///
+/// `syntax` is the effective translation syntax for the request being
+/// served (per-request value on /translate, server-level setting on
+/// /detect) so the detection prompt stays in-distribution with the
+/// translation prompt the model will then produce.
 pub fn create_detector(
     args: &crate::Args,
+    syntax: crate::prompt::TranslationSyntax,
     provider_manager: &std::sync::Arc<ProviderManager>,
 ) -> Box<dyn LanguageDetector> {
     if args.llm_detect {
-        Box::new(LlmDetector::new(provider_manager.clone()))
+        Box::new(LlmDetector::new(provider_manager.clone(), syntax))
     } else {
         Box::new(WhatlangDetector)
     }

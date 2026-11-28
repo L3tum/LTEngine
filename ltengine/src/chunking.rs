@@ -134,53 +134,72 @@ fn chunk_with_fallback(segments: Vec<&str>, separator: &str, max_chars: usize) -
 }
 
 /// Fixed-size character chunks with word-boundary awareness.
-/// Tries to break at sentence punctuation if a `. `, `? `, etc. exists within the window.
+/// Tries to break at the last sentence boundary (sentence punctuation
+/// followed by whitespace) inside the window, otherwise at the last space,
+/// and otherwise at exactly `max_chars` characters.
+///
+/// Invariants (both previously violated — see regression tests):
+/// * Every cut is on a **character boundary** (the window is handled as a
+///   char vector; no byte-index slicing), so multi-byte text such as CJK
+///   never causes a mid-character slice panic.
+/// * Every iteration consumes **at least one character**, so the loop
+///   always terminates (a window whose only space sits at index 0 used to
+///   consume 0 bytes and spin forever).
+///
+/// Runs in O(L): the remaining-character count is maintained
+/// incrementally (rescanning it from scratch each iteration made the
+/// loop O(L²/M)), and the byte advance reuses the consumed chunk's
+/// `String::len()` instead of a second `len_utf8` pass.
+///
+/// Requires `max_chars >= 1` (enforced at startup for `--chunk-size`).
 fn fixed_size_chunk(text: &str, max_chars: usize) -> Vec<String> {
     let mut chunks = Vec::new();
     let mut remaining = text;
+    // Incremental remaining-character count: recomputing it from scratch
+    // every iteration would make the loop O(L^2/M) on long text.
+    let mut remaining_chars = text.chars().count();
 
     loop {
-        let char_count = char_len(remaining);
-        if char_count <= max_chars {
+        if remaining_chars <= max_chars {
             chunks.push(remaining.trim().to_string());
             break;
         }
 
-        // Take a window of max_chars and look for sentence boundaries inside
-        let window: String = remaining.chars().take(max_chars).collect();
+        // Take a window of max_chars as chars so every cut below is on a
+        // char boundary. Here n == max_chars (the guard above holds only
+        // for remaining_chars > max_chars, so the window is always full).
+        let chars: Vec<char> = remaining.chars().take(max_chars).collect();
+        let n = chars.len();
 
-        // Find the LAST sentence punctuation + whitespace within the window
+        // 1. Prefer the last sentence boundary inside the window: sentence
+        //    punctuation immediately followed by whitespace.
         let sentence_punct: &[char] = &['.', '?', '!', ';', ':'];
-        let sentence_boundary = window.rfind(char::is_whitespace).and_then(|pos| {
-            // look backwards from pos to find a sentence punctuation mark
-            window[..pos]
-                .rfind(|c: char| sentence_punct.contains(&c))
-                .map(|punct_pos| punct_pos + 2) // include punctuation + whitespace
-        });
+        let cut = chars
+            .iter()
+            .rposition(|&c| c.is_whitespace())
+            .and_then(|ws| (ws > 0 && sentence_punct.contains(&chars[ws - 1])).then_some(ws));
 
-        if let Some(cut_point) = sentence_boundary {
-            chunks.push(window[..cut_point].trim().to_string());
-            remaining = &remaining[cut_point..];
-        } else {
-            // No sentence boundary. Cut at the last space to avoid mid-word.
-            let cut_window: String = remaining.chars().take(max_chars).collect();
-            let last_space = cut_window.rfind(' ').unwrap_or(cut_window.chars().count());
+        // 2. Otherwise cut after the last space to avoid mid-word cuts.
+        //    A space at index 0 does not count: cutting "after" it would
+        //    consume nothing but the space.
+        // 3. Otherwise cut at exactly max_chars.
+        let cut = cut
+            .or_else(|| {
+                chars
+                    .iter()
+                    .rposition(|&c| c == ' ')
+                    .filter(|&pos| pos > 0)
+                    .map(|pos| pos + 1)
+            })
+            .unwrap_or(n);
 
-            let trimmed = if last_space > 0 {
-                cut_window[..last_space].trim().to_string()
-            } else {
-                // No space found at all — take the first word or the whole window
-                cut_window
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or(&cut_window)
-                    .to_string()
-            };
+        let consumed: String = chars[..cut].iter().collect();
+        chunks.push(consumed.trim().to_string());
 
-            chunks.push(trimmed);
-            let consumed = last_space;
-            remaining = &remaining[consumed..];
-        }
+        // Advance past the cut on a char boundary: String::len() is the
+        // byte length of the consumed window prefix.
+        remaining = &remaining[consumed.len()..];
+        remaining_chars -= cut;
     }
 
     chunks.retain(|c| !c.is_empty());
@@ -333,5 +352,86 @@ mod chunk_tests {
         let s = split_sentences("First sentence without trailing period");
         assert_eq!(s.len(), 1);
         assert_eq!(s[0], "First sentence without trailing period");
+    }
+
+    /// Regression: space-free CJK text (3 bytes/char, no word spaces) used to
+    /// panic in the fixed-size fallback, which used a character count as a
+    /// byte index (slice mid-character). Must not panic and must reassemble.
+    #[test]
+    fn test_chunk_text_cjk_no_spaces_no_panic() {
+        let text = "好".repeat(6000); // 6000 chars, 18000 bytes
+        let chunks = chunk_text(&text, 5000);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].chars().count(), 5000);
+        assert_eq!(chunks[1].chars().count(), 1000);
+        assert_eq!(chunks.join(""), text);
+    }
+
+    /// Regression: when the window's only whitespace sits at its very start,
+    /// the old code computed `consumed = 0` and looped forever (unbounded
+    /// memory / hung worker). Must terminate and reassemble.
+    #[test]
+    fn test_chunk_text_leading_space_terminates() {
+        let text = format!("x {}", "y".repeat(6000));
+        let chunks = chunk_text(&text, 5000);
+        assert_eq!(
+            chunks,
+            vec!["x".to_string(), "y".repeat(5000), "y".repeat(1000)]
+        );
+    }
+
+    /// Multi-byte text with an internal space: every cut must land on a
+    /// character boundary (the space here sits at byte 9001, char 3000).
+    #[test]
+    fn test_chunk_text_cjk_space_cut_on_char_boundary() {
+        let text = format!("{} {}", "好".repeat(3000), "好".repeat(3000));
+        let chunks = chunk_text(&text, 5000);
+        assert_eq!(chunks, vec!["好".repeat(3000), "好".repeat(3000)]);
+    }
+
+    /// The preferred sentence boundary (ASCII punctuation + whitespace) must
+    /// also be found on a char boundary in multi-byte text. Directly targets
+    /// `fixed_size_chunk`: the old code computed a byte offset (`punct_pos + 2`)
+    /// that landed mid-character here and panicked.
+    #[test]
+    fn test_fixed_size_chunk_multibyte_sentence_boundary() {
+        use super::fixed_size_chunk;
+        let text = format!("{}end. {}", "好".repeat(3000), "好".repeat(3000));
+        let chunks = fixed_size_chunk(&text, 5000);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0], "好".repeat(3000) + "end.");
+        // The boundary's whitespace stays in `remaining` and is trimmed off
+        // the final piece.
+        assert_eq!(chunks[1], "好".repeat(3000));
+        for c in &chunks {
+            assert!(c.chars().count() <= 5000);
+        }
+    }
+
+    /// The degenerate `max_chars = 1` must terminate and reassemble (one
+    /// character per chunk — the slowest possible path). The CLI rejects
+    /// chunk sizes below 256, but the function still guarantees
+    /// termination for any `max_chars >= 1`.
+    #[test]
+    fn test_fixed_size_chunk_max_chars_one() {
+        use super::fixed_size_chunk;
+        // ASCII: one character per chunk; the whitespace-only chunk trims
+        // to empty and is dropped by the final `retain`.
+        assert_eq!(
+            fixed_size_chunk("abc de", 1),
+            vec![
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+                "e".to_string()
+            ]
+        );
+        // CJK: byte offsets must advance by 3 bytes per chunk (no
+        // mid-character slice, no zero-progress loop).
+        assert_eq!(
+            fixed_size_chunk("好好好", 1),
+            vec!["好".to_string(), "好".to_string(), "好".to_string()]
+        );
     }
 }

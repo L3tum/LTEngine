@@ -1,0 +1,12 @@
+{
+  "name": "ltengine-frontend-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "description": "jsdom-based browser smoke test for the LTEngine frontend (CSP header + nav click-through)",
+  "scripts": {
+    "test": "node frontend.smoke.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.0.0"
+  }
+}

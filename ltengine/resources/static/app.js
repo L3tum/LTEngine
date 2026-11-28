@@ -2,9 +2,37 @@
 // API host/endpoint
 var BaseUrl = window.location.protocol + "//" + window.location.host + "" ;
 var htmlRegex = /<(.*)>.*?|<(.*)\/>/;
+
+// =====================================================================
+// instTrans mode (bilibili Index-Translate constrained translation)
+// The pure helper (instTransConstraintLines) lives in /static/inst-trans.js,
+// loaded before this file, so it can be sanity-tested with node
+// (see inst-trans.test.js, run with `node --test inst-trans.test.js`).
+//
+// Constraints are sent as first-class request fields (inst_trans_hard /
+// inst_trans_soft / inst_trans_genre); the SERVER assembles the
+// instruction scaffold, validates it against the chunk/char limits, and
+// mirrors the raw text's trailing punctuation onto the result.
+// =====================================================================
+
 document.addEventListener('DOMContentLoaded', function(){
     var sidenavElems = document.querySelectorAll('.sidenav');
     var sidenavInstances = M.Sidenav.init(sidenavElems);
+
+    // The nav actions used to be `href="javascript:..."` anchors, which
+    // the page's Content-Security-Policy (script-src without
+    // 'unsafe-inline') blocks — wire them as real click handlers instead.
+    document.querySelectorAll('a[data-action]').forEach(function (anchor) {
+        anchor.addEventListener('click', function (event) {
+            event.preventDefault();
+            var action = anchor.getAttribute('data-action');
+            if (action === 'set-api-key') {
+                setApiKey();
+            } else if (action === 'toggle-scheme') {
+                toggleColorScheme();
+            }
+        });
+    });
 
     var app = new Vue({
         el: '#app',
@@ -41,7 +69,17 @@ document.addEventListener('DOMContentLoaded', function(){
             translatedFileUrl: false,
             filesTranslation: true,
             frontendTimeout: 500,
-            tone: "neutral"
+            tone: "neutral",
+
+            instTransMode: false,
+            instTransHard: "",
+            instTransSoft: "",
+            instTransGenre: "文本",
+            // Request-generation counter: a late callback from a previous
+            // (aborted/replaced) /translate cycle must not overwrite the
+            // newest request's abort handle, result, or detected-language
+            // label.
+            transGeneration: 0
         },
         mounted: function() {
             const self = this;
@@ -65,6 +103,10 @@ document.addEventListener('DOMContentLoaded', function(){
                     self.supportedFilesFormat = self.settings.supportedFilesFormat;
                     self.filesTranslation = self.settings.filesTranslation;
                     self.frontendTimeout = self.settings.frontendTimeout;
+                    // Pre-select the instTrans switch when the server-level
+                    // default syntax is index-translate (the server is
+                    // configured for the Index-Translate model family).
+                    self.instTransMode = self.settings.translationSyntax === "index-translate";
 
                     if (langsRequest.response) {
                         handleLangsResponse(self, langsRequest);
@@ -100,7 +142,13 @@ document.addEventListener('DOMContentLoaded', function(){
             M.FormSelect.init(this.$refs.targetLangDropdown);
 
             if (this.$refs.inputTextarea){
-                this.$refs.inputTextarea.focus()
+                // Don't steal focus while the user is typing in an instTrans field
+                // or toggling the instTrans switch (panel + switch row).
+                var activeEl = document.activeElement;
+                var typingInInstTrans = !!(activeEl && activeEl.closest && activeEl.closest(".inst-trans-panel, .inst-trans-row"));
+                if (!typingInInstTrans) {
+                    this.$refs.inputTextarea.focus()
+                }
 
                 if (this.inputText === ""){
                     this.$refs.inputTextarea.style.height = this.inputTextareaHeight + "px";
@@ -161,21 +209,44 @@ document.addEventListener('DOMContentLoaded', function(){
                 return '';
             },
             requestCode: function(){
-                return ['const res = await fetch("' + this.BaseUrl + '/translate", {',
-                    '	method: "POST",',
-                    '	body: JSON.stringify({',
-                    '		q: ' + this.$options.filters.escape(this.inputText) + ',',
-                    '		source: ' + this.$options.filters.escape(this.sourceLang) + ',',
-                    '		target: ' + this.$options.filters.escape(this.targetLang) + ',',
-                    '		tone: ' + this.$options.filters.escape(this.tone) + ',',
-                    '		format: "' + (this.isHtml ? "html" : "text") + '",',
-                    //'		alternatives: 3,',
-                    '		api_key: "' + this.apiKey + '"',
-                    '	}),',
-                    '	headers: { "Content-Type": "application/json" }',
-                    '});',
-                    '',
-                    'console.log(await res.json());'].join("\n");
+                // The web UI sends the raw text plus first-class
+                // inst_trans_* fields; the server assembles the scaffold.
+                // (This pane is a JSON copy-paste template — the same
+                // fields work in JSON, form, or multipart requests.)
+                var lines = ['const res = await fetch("' + this.BaseUrl + '/translate", {',
+                    '\tmethod: "POST",',
+                    '\tbody: JSON.stringify({',
+                    '\t\tq: ' + this.$options.filters.escape(this.inputText) + ',',
+                    '\t\tsource: ' + this.$options.filters.escape(this.sourceLang) + ',',
+                    '\t\ttarget: ' + this.$options.filters.escape(this.targetLang) + ',',
+                    '\t\ttone: ' + this.$options.filters.escape(this.tone) + ',',
+                    '\t\tformat: "' + (this.isHtml ? "html" : "text") + '",',
+                ];
+                if (this.instTransMode) {
+                    lines.push('\t\tsyntax: "index-translate",');
+                    var instFields = instTransRequestFields(this.instTransHard, this.instTransSoft, this.instTransGenre);
+                    if (instFields.hard !== undefined) {
+                        lines.push('\t\tinst_trans_hard: ' + this.$options.filters.escape(instFields.hard) + ',');
+                    }
+                    if (instFields.soft !== undefined) {
+                        lines.push('\t\tinst_trans_soft: ' + this.$options.filters.escape(instFields.soft) + ',');
+                    }
+                    if (instFields.genre !== undefined) {
+                        lines.push('\t\tinst_trans_genre: ' + this.$options.filters.escape(instFields.genre) + ',');
+                    }
+                }
+                // Never display the API key in the request pane (it is
+                // persisted in localStorage for convenience; the pane is a
+                // copy-paste template, so redact it).
+                if (this.apiKey) {
+                    lines.push('\t\tapi_key: "***",');
+                }
+                lines.push('\t}),');
+                lines.push('\theaders: { "Content-Type": "application/json" }');
+                lines.push('});');
+                lines.push('');
+                lines.push('console.log(await res.json());');
+                return lines.join("\n");
             },
             supportedFilesFormatFormatted: function() {
                 return this.supportedFilesFormat.join(', ');
@@ -231,6 +302,10 @@ document.addEventListener('DOMContentLoaded', function(){
                 this.targetLang = t;
                 this.inputText = this.translatedText;
                 this.translatedText = "";
+                // Constraints were written for the previous target language; start fresh.
+                this.instTransHard = "";
+                this.instTransSoft = "";
+                this.instTransGenre = "文本";
                 this.handleInput(e);
             },
             dismissError: function(){
@@ -244,7 +319,10 @@ document.addEventListener('DOMContentLoaded', function(){
                 let searchParams = new URLSearchParams(window.location.search)
                 searchParams.set(key, value);
                 let newRelativePathQuery = window.location.pathname + '?' + searchParams.toString();
-                history.pushState(null, '', newRelativePathQuery);
+                // replaceState (not pushState): handleInput calls this
+                // four times per keystroke, so pushState would flood the
+                // history stack (and eventually hit browser limits).
+                history.replaceState(null, '', newRelativePathQuery);
             },
             handleInput: function(e){
                 if (this.disableInput) return;
@@ -261,6 +339,10 @@ document.addEventListener('DOMContentLoaded', function(){
                 this.detectedLangText = "";
 
                 if (this.inputText === ""){
+                    // Invalidate any in-flight /translate cycle: a late
+                    // callback from the previous (now-deleted) text must
+                    // not display a "ghost" translation.
+                    this.transGeneration += 1;
                     this.translatedText = "";
                     this.output = "";
                     this.abortPreviousTransRequest();
@@ -271,19 +353,58 @@ document.addEventListener('DOMContentLoaded', function(){
                 var self = this;
 
                 self.loadingTranslation = true;
+                // Events from the instTrans constraint panel use a longer
+                // debounce so a typing pause mid-constraint doesn't re-run
+                // the whole translation on every pause.
+                var delay = self.frontendTimeout;
+                if (e && e.target && e.target.closest && e.target.closest(".inst-trans-panel")) {
+                    delay = self.frontendTimeout * 3;
+                }
                 this.timeout = setTimeout(function(){
+                    // Generation counter: a late callback from a previous
+                    // (aborted) /translate cycle must not overwrite the
+                    // newest request's abort handle, result, or the
+                    // detected-language label.
+                    self.transGeneration += 1;
+                    var generation = self.transGeneration;
+
                     self.abortPreviousTransRequest();
+
+                    // The raw text goes to the server unwrapped: language
+                    // detection (source=auto) and trailing-punctuation
+                    // mirroring both run against it server-side.
+                    var rawText = self.inputText;
+
+                    var instFields = instTransRequestFields(self.instTransHard, self.instTransSoft, self.instTransGenre);
 
                     var request = new XMLHttpRequest();
                     self.transRequest = request;
 
                     var data = new FormData();
-                    data.append("q", self.inputText);
+                    data.append("q", rawText);
                     data.append("source", self.sourceLang);
                     data.append("target", self.targetLang);
                     data.append("format", self.isHtml ? "html" : "text");
                     data.append("tone", self.tone);
                     //data.append("alternatives", 3);
+                    if (self.instTransMode) {
+                        data.append("syntax", "index-translate");
+                        // Server-side assembly: constraints travel as
+                        // first-class fields (one per line). The server
+                        // builds the scaffold, validates it against the
+                        // chunk/char limits (400 when it would exceed
+                        // them), and mirrors the raw text's trailing
+                        // punctuation onto the result.
+                        if (instFields.hard !== undefined) {
+                            data.append("inst_trans_hard", instFields.hard);
+                        }
+                        if (instFields.soft !== undefined) {
+                            data.append("inst_trans_soft", instFields.soft);
+                        }
+                        if (instFields.genre !== undefined) {
+                            data.append("inst_trans_genre", instFields.genre);
+                        }
+                    }
                     data.append("api_key", self.apiKey);
                     data.append("enable_cleanup_reporting", "true");
                     data.append("enable_performance_reporting", "true");
@@ -291,12 +412,12 @@ document.addEventListener('DOMContentLoaded', function(){
                     request.open('POST', BaseUrl + '/translate', true);
 
                     request.onload = function() {
+                        if (generation !== self.transGeneration) return; // stale cycle
                         try{
-                            
+
                             if (this.status === 400){
                                 if (self.refreshOnce()) return;
                             }
-                            
 
                             var res = JSON.parse(this.response);
                             // Success!
@@ -319,13 +440,14 @@ document.addEventListener('DOMContentLoaded', function(){
                     };
 
                     request.onerror = function() {
+                        if (generation !== self.transGeneration) return; // stale cycle
                         self.error = "Cannot load /translate";
                         self.output = '';
                         self.loadingTranslation = false;
                     };
 
                     request.send(data);
-                }, self.frontendTimeout);
+                }, delay);
             },
             copyText: function(e){
                 e.preventDefault();
@@ -398,7 +520,15 @@ document.addEventListener('DOMContentLoaded', function(){
             },
             deleteText: function(e){
                 e.preventDefault();
+                // Same as the empty-input path in handleInput: invalidate
+                // the current cycle so a late /translate callback cannot
+                // display the just-deleted text (ghost translation), and
+                // stop the progress bar (the aborted request will never
+                // fire its onload).
+                this.transGeneration += 1;
+                this.abortPreviousTransRequest();
                 this.inputText = this.translatedText = this.output = "";
+                this.loadingTranslation = false;
                 this.$refs.inputTextarea.focus();
             },
             switchType: function(type) {

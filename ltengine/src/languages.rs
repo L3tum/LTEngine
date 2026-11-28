@@ -3,56 +3,56 @@ use serde::Serialize;
 use std::collections::HashMap;
 use whatlang::{Detector, Lang};
 
-const LANGS: &[(&str, &str, &str)] = &[
-    ("en", "", "English"),
-    ("sq", "", "Albanian"),
-    ("ar", "", "Arabic"),
-    ("az", "", "Azerbaijani"),
-    ("eu", "", "Basque"),
-    ("bn", "", "Bengali"),
-    ("bg", "", "Bulgarian"),
-    ("ca", "", "Catalan"),
-    ("zh", "zh-Hans", "Chinese"),
-    ("zt", "zh-Hant", "Chinese (traditional)"),
-    ("cs", "", "Czech"),
-    ("da", "", "Danish"),
-    ("nl", "", "Dutch"),
-    ("eo", "", "Esperanto"),
-    ("et", "", "Estonian"),
-    ("fi", "", "Finnish"),
-    ("fr", "", "French"),
-    ("gl", "", "Galician"),
-    ("de", "", "German"),
-    ("el", "", "Greek"),
-    ("he", "", "Hebrew"),
-    ("hi", "", "Hindi"),
-    ("hu", "", "Hungarian"),
-    ("id", "", "Indonesian"),
-    ("ga", "", "Irish"),
-    ("it", "", "Italian"),
-    ("ja", "", "Japanese"),
-    ("ko", "", "Korean"),
-    ("lv", "", "Latvian"),
-    ("lt", "", "Lithuanian"),
-    ("ms", "", "Malay"),
-    ("nb", "", "Norwegian"),
-    ("fa", "", "Persian"),
-    ("pl", "", "Polish"),
-    ("pt", "", "Portuguese"),
-    ("pb", "pt-BR", "Portuguese (Brazil)"),
-    ("ro", "", "Romanian"),
-    ("ru", "", "Russian"),
-    ("sr", "", "Serbian"),
-    ("sk", "", "Slovak"),
-    ("sl", "", "Slovenian"),
-    ("es", "", "Spanish"),
-    ("sv", "", "Swedish"),
-    ("tl", "", "Tagalog"),
-    ("th", "", "Thai"),
-    ("tr", "", "Turkish"),
-    ("uk", "", "Ukrainian"),
-    ("ur", "", "Urdu"),
-    ("vi", "", "Vietnamese"),
+const LANGS: &[(&str, &str, &str, &str)] = &[
+    ("en", "", "English", "英语"),
+    ("sq", "", "Albanian", "阿尔巴尼亚语"),
+    ("ar", "", "Arabic", "阿拉伯语"),
+    ("az", "", "Azerbaijani", "阿塞拜疆语"),
+    ("eu", "", "Basque", "巴斯克语"),
+    ("bn", "", "Bengali", "孟加拉语"),
+    ("bg", "", "Bulgarian", "保加利亚语"),
+    ("ca", "", "Catalan", "加泰罗尼亚语"),
+    ("zh", "zh-Hans", "Chinese", "中文"),
+    ("zt", "zh-Hant", "Chinese (traditional)", "繁体中文"),
+    ("cs", "", "Czech", "捷克语"),
+    ("da", "", "Danish", "丹麦语"),
+    ("nl", "", "Dutch", "荷兰语"),
+    ("eo", "", "Esperanto", "世界语"),
+    ("et", "", "Estonian", "爱沙尼亚语"),
+    ("fi", "", "Finnish", "芬兰语"),
+    ("fr", "", "French", "法语"),
+    ("gl", "", "Galician", "加利西亚语"),
+    ("de", "", "German", "德语"),
+    ("el", "", "Greek", "希腊语"),
+    ("he", "", "Hebrew", "希伯来语"),
+    ("hi", "", "Hindi", "印地语"),
+    ("hu", "", "Hungarian", "匈牙利语"),
+    ("id", "", "Indonesian", "印尼语"),
+    ("ga", "", "Irish", "爱尔兰语"),
+    ("it", "", "Italian", "意大利语"),
+    ("ja", "", "Japanese", "日语"),
+    ("ko", "", "Korean", "韩语"),
+    ("lv", "", "Latvian", "拉脱维亚语"),
+    ("lt", "", "Lithuanian", "立陶宛语"),
+    ("ms", "", "Malay", "马来语"),
+    ("nb", "", "Norwegian", "挪威语"),
+    ("fa", "", "Persian", "波斯语"),
+    ("pl", "", "Polish", "波兰语"),
+    ("pt", "", "Portuguese", "葡萄牙语"),
+    ("pb", "pt-BR", "Portuguese (Brazil)", "巴西葡萄牙语"),
+    ("ro", "", "Romanian", "罗马尼亚语"),
+    ("ru", "", "Russian", "俄语"),
+    ("sr", "", "Serbian", "塞尔维亚语"),
+    ("sk", "", "Slovak", "斯洛伐克语"),
+    ("sl", "", "Slovenian", "斯洛文尼亚语"),
+    ("es", "", "Spanish", "西班牙语"),
+    ("sv", "", "Swedish", "瑞典语"),
+    ("tl", "", "Tagalog", "他加禄语"),
+    ("th", "", "Thai", "泰语"),
+    ("tr", "", "Turkish", "土耳其语"),
+    ("uk", "", "Ukrainian", "乌克兰语"),
+    ("ur", "", "Urdu", "乌尔都语"),
+    ("vi", "", "Vietnamese", "越南语"),
 ];
 
 #[derive(Serialize)]
@@ -66,6 +66,10 @@ pub struct Language {
 
     #[serde(skip)]
     pub internal_code: &'static str,
+
+    /// Chinese language name, used by the index-translate prompt syntax.
+    #[serde(skip)]
+    pub zh_name: &'static str,
 }
 
 pub static LANGUAGES: Lazy<Vec<Language>> = Lazy::new(|| {
@@ -84,10 +88,10 @@ pub static LANGUAGES: Lazy<Vec<Language>> = Lazy::new(|| {
 
     LANGS
         .iter()
-        .map(|&(code, alias, name)| {
+        .map(|&(code, alias, name, zh_name)| {
             let targets: Vec<&str> = LANGS
                 .iter()
-                .map(|&(c, a, _)| if !a.is_empty() { a } else { c })
+                .map(|&(c, a, _, _)| if !a.is_empty() { a } else { c })
                 .collect();
 
             Language {
@@ -96,6 +100,7 @@ pub static LANGUAGES: Lazy<Vec<Language>> = Lazy::new(|| {
                 targets: Box::leak(targets.into_boxed_slice()),
                 lang_detect: lang_detect_map.get(name).map(|v| &**v),
                 internal_code: code,
+                zh_name,
             }
         })
         .collect()

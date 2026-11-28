@@ -25,9 +25,10 @@ cargo build --release   # static musl binary, no GPU features needed
 - `--retry-delay` — base backoff delay in ms (default 1000)
 - `--model-recheck-interval` — periodic model availability recheck interval in seconds (0 to disable, default 30)
 - `--char-limit` — maximum total character length of source text; requests exceeding this are rejected (default 50000)
-- `--chunk-size` — maximum size of individual translation chunks (default 5000); text longer than this is chunked
-- `--max-parallel` — max concurrent translation requests per input text when chunked (default 2)
+- `--chunk-size` — maximum size of individual translation chunks (default 5000); text longer than this is chunked (must be >= 256, rejected at startup)
+- `--max-parallel` — max concurrent backend LLM calls per /translate request: chunks of a long text, texts of a batch `q`, and (with `--llm-detect`) detection calls all share this bound (default 2)
 - `--batch-limit` — max number of strings accepted in JSON `q` arrays (default 50)
+- `--translation-syntax` — prompt format sent to the backend: `default` (current behavior) or `index-translate` (bilibili Index-Translate model family); env var `LTE_TRANSLATION_SYNTAX` (default `default`)
 
 The service retries with exponential backoff if the backend is unreachable. Models are NOT auto-downloaded — the backend must have the model pre-loaded.
 
@@ -45,14 +46,25 @@ LTEngine/
 │   ├── resources/          # LTEngine frontend (originally based on LibreTranslate Vue2 + Materialize)
 │   └── src/
 │       ├── main.rs         # CLI args, HTTP routes, health endpoints
-│       ├── backend.rs      # TranslateProvider trait, OpenAiProvider, ProviderManager with retry/recheck
-│       ├── prompt.rs       # PromptBuilder → system+user prompt templates
+│       ├── app.rs          # Actix app wiring (middleware, routes)
+│       ├── endpoints.rs    # /languages, /detect, /frontend/settings, health endpoints
+│       ├── backend/        # TranslateProvider trait, OpenAiProvider, ProviderManager with retry/recheck
+│       ├── prompt.rs       # PromptBuilder → system+user prompt templates (incl. instTrans scaffold)
+│       ├── translate.rs    # POST /translate handler + chunked translation pipeline
+│       ├── detection/      # LanguageDetector trait, whatlang + LLM detectors
+│       ├── chunking.rs     # paragraph/sentence/fixed-size chunking
+│       ├── postprocess.rs  # thinking-block stripping, trailing-punctuation + case mirroring
+│       ├── cleanup.rs      # invisible-Unicode cleanup of LLM output
+│       ├── request.rs      # TranslateRequest wire shapes, payload parsing, validation
 │       ├── languages.rs    # supported language list, whatlang detection, aliases
+│       ├── static_handler.rs  # embedded frontend serving + CSP header
+│       ├── benchmark.rs    # --benchmark mode (BLEU + detection calibration)
 │       ├── error_response.rs  # ErrorResponse wrapper for JSON errors
 │       ├── banner.rs       # ASCII art banner
-│       └── tests.rs        # mock provider tests
+│       └── tests/          # mock-provider test suite, one module per domain
 ├── Dockerfile              # static musl build → lean runtime, exposes 5050
 ├── docker-compose.yml      # Ollama + ltengine setup
+├── smoke/                  # jsdom browser smoke (run.sh + frontend.smoke.js)
 └── .github/workflows/      # build (Rust, no GPU) + Docker (push to ghcr.io)
 ```
 
@@ -64,7 +76,7 @@ All endpoints accept `application/json`, `application/x-www-form-urlencoded`, or
 
 | Method | Path              | Notes |
 |--------|-------------------|-------|
-| POST   | `/translate`      | Body: `{q, source, target, format? (text/html), api_key?, alternatives?}` where JSON `q` can be a string or string array. Returns `{translatedText, detectedLanguage?}` with array-shaped fields for array `q` |
+| POST   | `/translate`      | Body: `{q, source, target, format? (text/html), syntax? (default/index-translate), inst_trans_hard?, inst_trans_soft?, inst_trans_genre?, api_key?, alternatives?}` where JSON `q` can be a string or string array. `syntax` overrides the server-level `--translation-syntax` for that request; invalid values return 400. `inst_trans_*` (one constraint per line) are accepted only with `syntax=index-translate` + single `q`; the server assembles the Index-Translate Chinese instruction scaffold from the raw `q` + fields (a constraint line not shorter than `--chunk-size` or `--char-limit` is rejected early with 400 right after payload extraction; requests whose assembled prompt exceeds chunk size/char limit are rejected 400; with constraints the scaffold is sent ALONE — the generic instruction line is never stacked on top of it; a genre alone is ignored — at least one constraint line is required). Returns `{translatedText, detectedLanguage?}` with array-shaped fields for array `q` |
 | POST   | `/detect`         | Body: `{q}` where JSON `q` can be a string or string array. Returns `[{language, confidence}]` |
 | GET    | `/languages`      | Returns full language list |
 | GET    | `/health`         | Service health check (always returns 200) |
@@ -75,7 +87,7 @@ All endpoints accept `application/json`, `application/x-www-form-urlencoded`, or
 
 Root `/` serves the embedded frontend (Vue2 + Materialize CSS).
 
-**Translation request validation:** `q`, `source`, `target` required. `source` can be `"auto"` (uses `whatlang-rs` for detection). `target` must match a supported language. Total source text length must not exceed `--char-limit` (default 50000) — requests over this are rejected with 400. Text longer than `--chunk-size` (default 5000) is chunked and translated in parallel. JSON `q` arrays are capped by `--batch-limit`/`LTE_BATCH_LIMIT` (default 50). API key check (if configured) returns 403. Backend auth failure (401) returns 403. Backend model not found (404) returns 404. Transient errors (connection, timeout) are retried.
+**Translation request validation:** `q`, `source`, `target` required. `source` can be `"auto"` (uses `whatlang-rs` for detection). `target` must match a supported language. Total source text length must not exceed `--char-limit` (default 50000) — requests over this are rejected with 400. Text longer than `--chunk-size` (default 5000) is chunked and translated in parallel (a text may produce at most 2048 chunks per request; beyond that it is rejected with 400 before any backend call). JSON `q` arrays are translated concurrently (bounded by `--max-parallel`), capped by `--batch-limit`/`LTE_BATCH_LIMIT` (default 50), with results in input order; on failure a stop flag prevents new backend calls for not-yet-started texts (request fails with the first error in input order). API key check (if configured) returns 403. Backend auth failure (401) returns 403. Backend model not found (404) returns 404. Transient errors (connection, timeout) are retried.
 
 ---
 
@@ -101,6 +113,8 @@ Root `/` serves the embedded frontend (Vue2 + Materialize CSS).
 
 The final input is wrapped as a single user message: `system + "\n\n" + user`.
 
+**Index-Translate syntax** (`--translation-syntax index-translate` or per-request `syntax`): Chinese instruction prompt built from the languages' Chinese names (e.g. `请将以下英语文本翻译为中文，直接输出翻译结果，不要进行任何解释。`), no system message (omitted from the `messages` array), `temperature: 0` added to the request body, `tone` ignored, and a leading `think`-block stripped from the response (text after the first closing `think` tag, then trim). Prompt composition matches the upstream reference client exactly one instruction source: without instTrans constraints the generic instruction line plus `q` is sent; **with constraints the scaffold alone is sent** (its subject line `请将以下…并且严格遵循所有约束要求。` is the instruction; with `format=html` the HTML-preservation clause moves into the scaffold header). Same-language requests (source == target) also reach the backend (constrained rewrite), and a response that is empty after stripping is rejected with 502 rather than echoing the input.
+
 ---
 
 ## Languages
@@ -120,9 +134,10 @@ After translation, the function:
 
 ## Error Handling
 
-- **BackendError enum** with `Http` (HTTP status code), `Other` (parsing/empty), and `Retryable` (network issues) variants.
+- **BackendError enum** with `Http` (HTTP status code), `ModelNotFound` (model not available on the backend; message carries the model list), and `Retryable` (network issues) variants.
 - ProviderManager detects `Retryable` errors by type (no string matching), recreates the provider, and retries the translation.
 - Client errors (401 → 403 Forbidden, 404 → 404 Model not found) are returned immediately.
+- Empty backend responses (e.g. a thinking-block-only reply, or a reply that post-processing reduces to empty) are rejected with 502 ("Backend returned an empty response; please try again"). A reply that survives formatting but carries no content (e.g. a lone punctuation mark mirrored from the source) is rejected with 502 ("Backend response contained no translatable content; please try again") — the message distinguishes "nothing came back" from "something came back that is not a translation".
 - Transient connection/timeout errors trigger provider recreation + retry loop.
 
 ---
@@ -135,6 +150,7 @@ After translation, the function:
 - **No CLI inference mode** — currently only server mode.
 - **Not available as a library** — no Python bindings yet.
 - **Benchmark mode** — existing benchmark with built-in dataset can be expanded.
+- **Remove `'unsafe-eval'` from the frontend CSP** — Vue 2's in-DOM template compiler requires `eval()`; pre-compiling the `#app` template (`vue-template-compiler` / small Vite build step) would let `script-src 'self'` suffice (plan in README roadmap).
 
 ---
 
@@ -167,11 +183,21 @@ After translation, the function:
 
 ## Testing
 
-Test file at `ltengine/src/tests.rs` includes:
-- Mock `TranslateProvider` implementations for unit testing
-- Basic translation and prompt builder tests
-- Retry mock to verify call counts
-- OpenAiProvider connection-refused test (no server)
+The test suite lives in `ltengine/src/tests/`, split by domain from the
+former monolithic `src/tests.rs`:
+- `support.rs` — shared mock `TranslateProvider` implementations and test
+  helpers (no tests of its own)
+- `prompt.rs` — prompt/scaffold assembly and translation-syntax wire semantics
+- `backend.rs` — provider-manager behavior (retry, provider drop, /health sanitization)
+- `request.rs` — request wire shapes, validation, and CLI argument checks
+- `translate.rs` — /translate pipeline behavior (chunking, instTrans constraints, thinking blocks, error mapping)
+- `detection.rs` — LLM language-detector fallback behavior
+- `postprocess.rs` — thinking-block stripping and formatting/punctuation post-processing
+- `frontend.rs` — frontend asset shape (index.html script order, settings, languages.json, CSP)
+
+All tests use mocks — no real network calls. Frontend pure-helper tests
+(`resources/static/inst-trans.test.js`, Node) and the jsdom browser smoke
+(`smoke/frontend.smoke.js`, against a running binary) cover the client side.
 
 ---
 
@@ -188,7 +214,7 @@ Test file at `ltengine/src/tests.rs` includes:
 - **MIRI** (`make miri`) — detects undefined behavior in safe/unsafe code paths (even without unsafe code, std lib internals can UB). All tests use mocks, so no real network syscalls. Requires the Rust nightly toolchain (`rustup install nightly`).
 - **cargo-deny** (`make deny`) — license compliance, security advisories, banned crate checks (config in `deny.toml`)
 
-A **Makefile** is provided at the root with targets: `check`, `fmt`, `fmt-check`, `clippy`, `test`, `miri`, `deny`, `all` (full suite). Use these for convenience.
+A **Makefile** is provided at the root with targets: `check`, `fmt`, `fmt-check`, `clippy`, `test`, `test-js`, `miri`, `deny`, `smoke` (browser-level jsdom click-through against a locally started binary; requires `npm install` in `smoke/`), `all` (full suite). Use these for convenience. `all` includes `test-js` (and `smoke` runs a built binary), so Node.js >= 18 is required for the full suite — Rust-only contributors can run `check` / `fmt` / `clippy` / `test` individually to skip the JS parts.
 
 All of these are integrated into the GitHub Actions CI pipeline (`build.yml`). If any fail, the task is NOT complete.
 

@@ -8,6 +8,7 @@
   --fg-color: #000;
   --nav-fg-color: #fff;
   --accent-color: #c01515;
+  --muted-fg-color: #666;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -17,6 +18,7 @@
     --code-bg-color: #222;
     --border-color: #444;
     --fg-color: #fff;
+    --muted-fg-color: #aaa;
   }
 
   .token.atrule, .token.attr-value, .token.keyword {
@@ -273,6 +275,101 @@ select {
   font-size: 0.85rem;
   pointer-events: none;
 }
+
+/* instTrans mode (Index-Translate constrained translation) */
+.inst-trans-row {
+  margin-top: 0;
+  margin-bottom: 0.25rem;
+}
+
+.inst-trans-row .switch {
+  display: inline-flex;
+  align-items: center;
+}
+
+.inst-trans-row .switch label {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.inst-trans-row .switch label .lever {
+  background: var(--border-color);
+}
+
+.inst-trans-row .switch label input[type=checkbox] + .lever:before {
+  background: rgba(127, 127, 127, 0.35);
+}
+
+.inst-trans-row .switch label input[type=checkbox]:checked + .lever {
+  /* 40% alpha of --accent-color (#c01515 = rgb(192, 21, 21)) */
+  background: rgba(192, 21, 21, 0.4);
+}
+
+.inst-trans-row .switch label input[type=checkbox]:checked + .lever:before {
+  background: var(--accent-color);
+}
+
+.inst-trans-panel {
+  background: var(--sec-bg-color);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 0.75rem 1rem 0.5rem;
+}
+
+.inst-trans-panel .inst-trans-field {
+  margin-bottom: 0.75rem;
+}
+
+.inst-trans-panel label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--fg-color);
+  opacity: 0.75;
+  margin-bottom: 0.25rem;
+}
+
+.inst-trans-panel textarea,
+.inst-trans-panel input[type=text] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 0.9rem;
+  font-family: inherit;
+  color: var(--fg-color);
+  background: var(--pri-bg-color);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  padding: 0.5rem 0.75rem;
+  outline: none;
+}
+
+.inst-trans-panel textarea {
+  min-height: 3.25rem;
+  resize: vertical;
+}
+
+.inst-trans-panel textarea:focus,
+.inst-trans-panel input[type=text]:focus {
+  border-color: var(--accent-color);
+  box-shadow: none;
+}
+
+.inst-trans-panel ::placeholder {
+  color: #888;
+}
+
+.inst-trans-helper {
+  font-size: 0.8rem;
+  color: var(--muted-fg-color);
+  margin: 0.25rem 0 0;
+}
+
+.inst-trans-helper code {
+  font-family: monospace;
+  font-size: 0.75rem;
+}
+
 .actions {
   position: absolute;
   right: 1.25rem;

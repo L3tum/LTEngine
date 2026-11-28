@@ -43,7 +43,7 @@ To use a different backend or model:
 ```
 
 **Error handling:**
-- **Retry logic:** LTEngine automatically retries failed requests with exponential backoff (default: 5 attempts) for transient errors (timeouts, connection issues, HTTP 5xx). Client errors (401 auth, 404 model not found) are returned immediately with clear messages.
+- **Retry logic:** LTEngine automatically retries failed requests with exponential backoff (default: 5 attempts) for transient errors (timeouts, connection issues, HTTP 5xx). Client errors (401 auth, 404 model not found) are returned immediately with clear messages. A backend response that is empty after processing (e.g. a thinking-block-only reply) returns 502.
 - **Model validation:** On provider initialization (lazy, triggered by first request or periodic recheck), the provider checks if the specified model is available on the backend (queries Ollama's `/api/tags` or `/v1/models`). If the model is not found, it lists available models and fails gracefully without crashing the service.
 - **API keys:** Use `--api-key` to require authentication on incoming translation requests. Use `--backend-api-key` to authenticate with the external backend (passed as Bearer token). The keys are never logged; only status codes appear in error messages.
 
@@ -146,16 +146,81 @@ console.log(await res.json());
 const res = await fetch("http://localhost:5050/health/backend");
 console.log(await res.json());
 // { "status": "ok", "backend": "Backend is reachable" }
-// or { "status": "error", "backend": "Backend not reachable: ..." }
+// or { "status": "error", "backend": "Backend is not reachable" }
 ```
 
 These endpoints are useful for health probes in load balancers and monitoring tools.
 
 ## API Notes
 
+### Request Body Formats
+
+`/translate` and `/detect` accept `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`. Note the HTTP-layer size limits (actix-web defaults, applied before server-side validation):
+
+- `application/x-www-form-urlencoded` bodies are capped at **32 KiB** (actix-web's default `FormConfig` limit); larger urlencoded bodies get a 413 from the HTTP layer instead of the server's 400 character-limit message. Use JSON or multipart for large texts.
+- JSON bodies are subject to actix-web's default 2 MB limit; within that, the server's `--char-limit` validation applies.
+- Multipart bodies are read by actix-web's `Multipart` extractor (no equivalent 32 KiB cap); the server's `--char-limit` validation applies to `q`.
+
+### instTrans Constrained Translation (Index-Translate)
+
+For the bilibili Index-Translate model family, requests set `"syntax": "index-translate"` (or the server runs with `--translation-syntax index-translate`) and may include optional constraint fields:
+
+```javascript
+{
+    "q": "你好，世界",
+    "source": "zh-Hans",
+    "target": "zh-Hans",
+    "syntax": "index-translate",
+    "inst_trans_genre": "小说",
+    "inst_trans_hard": "保持简短\n使用敬语",
+    "inst_trans_soft": "正式语气"
+}
+```
+
+- `inst_trans_hard` / `inst_trans_soft` — one constraint per line (blank lines are ignored); hard lines become `【硬性要求】` entries, soft lines `【注意】` entries.
+- `inst_trans_genre` — the subject word of the instruction (e.g. `小说`, `邮件`). A genre **alone does not trigger the scaffold**: without at least one constraint line (`inst_trans_hard` or `inst_trans_soft`) the genre field is silently ignored — no scaffold is assembled and nothing is rejected or warned about. At least one constraint line is required for instTrans mode to take effect.
+- The server assembles the Chinese instruction scaffold (`请将以下…并且严格遵循所有约束要求。【源文】…【约束要求】…`) from the raw `q` plus these fields. `q` is the raw source text and is inserted as-is: a request that sends an already-assembled scaffold as `q` has it wrapped beneath the generic instruction line like any other content (scaffold-shaped `q` gets no special handling) — and if it also sets `inst_trans_*` fields, those constraints are embedded in the scaffold in addition to whatever constraints the text already contains. When constraints are present, **the scaffold alone is sent to the backend** (its subject line is the instruction — the generic instruction line is never stacked on top of the scaffold, matching the format the model family is trained on). Without constraints, the generic instruction line plus `q` is sent.
+- The fields are only accepted with `syntax: "index-translate"` and a single (non-batch) `q`.
+- The `inst_trans_*` fields are LLM instruction text: they are sent to the backend verbatim, unsanitized and unfiltered, because *instructing* the model is the point of the feature. There is no cross-user channel (each request is independent) and index-translate sends no system message, so the injection surface is limited to the caller's own request.
+- A constraint line that is not shorter than `--chunk-size` or `--char-limit` can never produce a prompt that fits (the scaffold embeds each line verbatim), so it is rejected with 400 right after the fields are extracted from the parsed payload — before payload cloning, LLM detection round-trips, or scaffold assembly. The assembled-prompt check described in the note below CLI options remains the authority on the total assembled length (field interactions, scaffold overhead) and also rejects with 400 before any backend call. Whitespace-only fields are no-ops (they trigger no scaffold) and are accepted.
+- Frontend note: the web frontend's instTrans switch is pre-selected when the server's default syntax is `index-translate`. Toggling it off only omits the constraint fields (and the explicit `syntax` field) — the request still uses the server-level default syntax, so on such a server the switch controls *constraints*, not the prompt format.
+
 ### Source equals Target Behavior
 
-If the `source` and `target` parameters are the same (e.g., both `"en"`), the API returns the original text **without** calling the translation backend. This is a performance optimization to avoid unnecessary LLM calls, but it means that the text is not "improved" or "corrected" in the same language. If you need text improvement in the same language, you should use a different approach (e.g., set the source to `"auto"` or use a different API).
+If the `source` and `target` parameters are the same (e.g., both `"en"`), the API returns the original text **without** calling the translation backend (in `default` syntax mode). This is a performance optimization to avoid unnecessary LLM calls, but it means that the text is not "improved" or "corrected" in the same language. If you need text improvement in the same language, you should use a different approach (e.g., set the source to `"auto"` or use a different API).
+
+The exception is `syntax: "index-translate"`: same-language requests **do** reach the backend, where they act as a constrained rewrite (the Index-Translate models are trained to rewrite text in the same language under constraints). A response that is empty after stripping the model's thinking block is rejected with 502 rather than echoing the input.
+
+### Content-Security-Policy (Frontend)
+
+All frontend responses (the index page and static assets) carry a strict `Content-Security-Policy`:
+
+```
+default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';
+```
+
+- No `'unsafe-inline'` in `script-src` — the page carries no inline
+  scripts and no `javascript:` anchors, so an XSS payload cannot
+  exfiltrate data through inline-script injection. (`'unsafe-eval'` is
+  required by Vue 2's in-DOM template compiler.)
+- No `'unsafe-inline'` in `style-src` — the page carries no `<style>`
+  blocks or `style=` attributes; styles are external CSS plus CSSOM
+  property assignment in the app's JS (which `style-src` does not
+  govern).
+- `frame-ancestors 'none'` blocks embedding the app in an iframe
+  (clickjacking).
+- `connect-src 'self'` restricts the page's XHR/fetch to same-origin,
+  so a compromised script cannot exfiltrate data to a remote host.
+
+### Network exposure (threat model)
+
+LTEngine has no per-client rate limiting. With the default deployment
+(`--host 0.0.0.0`, port `5050`, plain HTTP, no `--api-key`), any client
+on the local network can send translation requests and consume your
+translation backend unbounded. Before exposing the service beyond your
+machine, set `--api-key` and/or bind to `127.0.0.1` and front the
+server with a reverse proxy that can terminate TLS and apply rate
+limits.
 
 ### Retry and Reliability
 
@@ -185,7 +250,8 @@ If the backend becomes unreachable during operation:
   --char-limit 50000 \
   --chunk-size 5000 \
   --max-parallel 2 \
-  --batch-limit 50
+  --batch-limit 50 \
+  --translation-syntax default
 ```
 
 All CLI options can also be configured via environment variables (with CLI arguments taking precedence over environment variables):
@@ -201,10 +267,17 @@ All CLI options can also be configured via environment variables (with CLI argum
 | `--retry-attempts` | `LTE_RETRY_ATTEMPTS` | Max retry attempts for provider creation and translation | `5` |
 | `--retry-delay` | `LTE_RETRY_DELAY` | Base delay in ms for exponential backoff | `1000` |
 | `--model-recheck-interval` | `LTE_MODEL_RECHECK_INTERVAL` | Seconds between periodic model availability rechecks (0 to disable) | `30` |
-| `--char-limit` | `LTE_CHAR_LIMIT` | Maximum total source text length; requests exceeding this are rejected with 400 | `50000` |
-| `--chunk-size` | `LTE_CHUNK_SIZE` | Maximum size of individual translation chunks; text longer than this is chunked | `5000` |
-| `--max-parallel` | `LTE_MAX_PARALLEL` | Maximum concurrent translation requests per input text when chunked | `2` |
+| `--char-limit` | `LTE_CHAR_LIMIT` | Maximum total source text length, in characters (not bytes); requests exceeding this are rejected with 400 | `50000` |
+| `--chunk-size` | `LTE_CHUNK_SIZE` | Maximum size, in characters, of individual translation chunks; text longer than this is chunked; must be >= 256 (rejected at startup) | `5000` |
+| `--max-parallel` | `LTE_MAX_PARALLEL` | Maximum concurrent backend LLM calls per `/translate` request — chunks of a long text, the texts of a batch `q`, and (with `--llm-detect`) detection calls all share this bound | `2` |
 | `--batch-limit` | `LTE_BATCH_LIMIT` | Maximum number of strings accepted in JSON `q` arrays | `50` |
+| `--translation-syntax` | `LTE_TRANSLATION_SYNTAX` | Prompt format sent to the backend: `default` or `index-translate` (bilibili Index-Translate model family) | `default` |
+
+> **Note:** in `index-translate` syntax the server assembles the Chinese instruction scaffold from the raw `q` plus the `inst_trans_*` fields. For such requests, `--char-limit` and `--chunk-size` are checked against the **assembled prompt** (scaffold + text); requests that don't fit in a single chunk are rejected with 400 before any backend call.
+>
+> **Note:** batch `q` arrays are translated concurrently (bounded by `--max-parallel`), and `translatedText[i]` always corresponds to `q[i]`. If any text fails, no new backend call is issued for texts not yet started and the request fails with the first error (in input order). A single text may produce at most **2048 chunks** (backend translation calls) per request regardless of `--char-limit`; a text that would exceed this is rejected with 400 before any backend call, so a misconfigured `--char-limit` × `--chunk-size` combination cannot fan one request out into unbounded round-trips.
+>
+> **Note:** `--max-parallel` is a *per-request* bound — there is no process-wide cap on concurrent backend calls. K concurrent requests can drive up to K×max-parallel simultaneous backend round-trips; before exposing the service without `--api-key`, see the [Network exposure (threat model)](#network-exposure-threat-model) note.
 
 ### Environment Variables Example
 
@@ -299,6 +372,14 @@ You can use the LTEngine API using the following bindings (they work due to API 
  - [x] Periodic model availability re-checking with auto-recovery
  - [x] Resilience against initial backend unreachability (no crash on startup)
  - [ ] Expand benchmark datasets for more comprehensive model comparison.
+ - [ ] Remove `'unsafe-eval'` from the frontend CSP. Vue 2's in-DOM template
+   compiler requires `eval()`; pre-compiling the `#app` template with
+   `vue-template-compiler` (or adding a small Vite build step) into a
+   render-function bundle would let `script-src` drop `'unsafe-eval'`.
+   Plan: extract the `#app` template to a file, compile it to
+   `render.h.js`, serve that instead of the in-DOM template, verify the
+   page under `script-src 'self'` only, then tighten
+   `CSP_HEADER` in `src/static_handler.rs` and its test.
  - [ ] Your ideas? We welcome contributions.
 
 ## Contributing

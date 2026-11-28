@@ -2,6 +2,8 @@
 
 use clap::{Parser, ValueEnum};
 
+use crate::prompt::TranslationSyntax;
+
 /// Output format for benchmark results.
 #[derive(Parser, Debug, Clone, Default, ValueEnum)]
 pub enum BenchmarkMode {
@@ -24,16 +26,34 @@ pub struct Args {
     #[arg(short, long, env = "LTE_PORT", default_value_t = 5050)]
     pub port: u16,
 
-    /// Maximum total character length of all source text; rejects if exceeded (env var: LTE_CHAR_LIMIT)
+    /// Maximum total length of all source text, in characters (not bytes); requests exceeding this are rejected (env var: LTE_CHAR_LIMIT)
     #[arg(long, env = "LTE_CHAR_LIMIT", default_value_t = 50000)]
     pub char_limit: usize,
 
-    /// Maximum size of individual translation chunks (env var: LTE_CHUNK_SIZE)
-    #[arg(long, env = "LTE_CHUNK_SIZE", default_value_t = 5000)]
+    /// Maximum size of individual translation chunks, in characters
+    /// (must be >= 256) (env var: LTE_CHUNK_SIZE)
+    ///
+    /// The floor exists because chunk sizes below ~256 characters produce
+    /// incoherent translations (the model loses sentence context). The
+    /// fan-out ceiling lives on the translation side instead: one text
+    /// may produce at most 2048 chunks (backend calls) per request
+    /// (`MAX_CHUNKS_PER_TEXT`); beyond that the request is rejected with
+    /// 400 rather than fanning out tens of thousands of round-trips.
+    #[arg(
+        long,
+        env = "LTE_CHUNK_SIZE",
+        default_value_t = 5000,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(256..)
+    )]
     pub chunk_size: usize,
 
-    /// Maximum number of concurrent translation requests per input text (env var: LTE_MAX_PARALLEL)
-    #[arg(long, env = "LTE_MAX_PARALLEL", default_value_t = 2)]
+    /// Maximum number of concurrent backend LLM calls per /translate request: chunks of a long text, the texts of a batch `q`, and (with `--llm-detect`) detection calls all acquire a permit from this bound (must be >= 1) (env var: LTE_MAX_PARALLEL)
+    #[arg(
+        long,
+        env = "LTE_MAX_PARALLEL",
+        default_value_t = 2,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+    )]
     pub max_parallel: usize,
 
     /// Maximum number of strings accepted in JSON q arrays (env var: LTE_BATCH_LIMIT)
@@ -87,4 +107,9 @@ pub struct Args {
     /// Disable Unicode cleanup of LLM output (cleanup is ON by default; use --disable-cleanup to turn it off) (env var: LTE_DISABLE_CLEANUP)
     #[arg(long, env = "LTE_DISABLE_CLEANUP", action)]
     pub disable_cleanup: bool,
+
+    /// Translation prompt syntax: "default" (current behavior) or "index-translate"
+    /// (bilibili Index-Translate model family prompt format) (env var: LTE_TRANSLATION_SYNTAX)
+    #[arg(long, env = "LTE_TRANSLATION_SYNTAX", default_value_t)]
+    pub translation_syntax: TranslationSyntax,
 }

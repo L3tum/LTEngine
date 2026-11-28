@@ -4,9 +4,9 @@
 
 use crate::backend::ProviderManager;
 use crate::cli::{Args, BenchmarkMode};
-use crate::detection::{LanguageDetector, parse_detection_response};
+use crate::detection::LanguageDetector;
 use crate::languages::LANGUAGES;
-use crate::prompt::PromptBuilder;
+use crate::prompt::{Prompt, PromptBuilder, TranslationSyntax};
 use bleuscore::{RefLenMethod, compute_score};
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
@@ -52,6 +52,46 @@ fn find_ground_truth_language(code: &str) -> Option<&str> {
     None
 }
 
+/// Build the translation prompt for one benchmark item.
+///
+/// The item's source language is known ground truth, so it is set on the
+/// builder explicitly — English name and Chinese name — rather than left
+/// at the builder's "auto" default: with `--translation-syntax
+/// index-translate` the auto default would emit the degraded
+/// "请将以下文本翻译为…" instruction with no source language name, and the
+/// default syntax would drop the "from <source>" clause. Setting it
+/// mirrors what /translate sends for an explicit source, which keeps
+/// benchmark runs comparable across syntax settings.
+///
+/// Unknown source/target codes fall back to the builder defaults
+/// (auto source / "English" target) instead of failing the run.
+pub(crate) fn benchmark_prompt(
+    syntax: TranslationSyntax,
+    source_language: &str,
+    target_language: &str,
+    text: &str,
+) -> Prompt {
+    let src_lang = LANGUAGES.iter().find(|l| {
+        l.code == source_language || l.internal_code == source_language || l.name == source_language
+    });
+    let tgt_lang = LANGUAGES.iter().find(|l| {
+        l.code == target_language || l.internal_code == target_language || l.name == target_language
+    });
+
+    let mut pb = PromptBuilder::new();
+    if let Some(l) = src_lang {
+        pb.set_source_language(l.name);
+        pb.set_source_language_zh(l.zh_name);
+    }
+    pb.set_target_language(tgt_lang.map(|l| l.name).unwrap_or("English"));
+    if let Some(l) = tgt_lang {
+        pb.set_target_language_zh(l.zh_name);
+    }
+    // Honor the server-level --translation-syntax setting.
+    pb.set_syntax(syntax);
+    pb.build(text)
+}
+
 /// Embedded default benchmark dataset (shipped inside the binary).
 const DEFAULT_DATASET: &str = include_str!("../benchmark_dataset.json");
 
@@ -82,48 +122,23 @@ pub(crate) async fn run_benchmark(
         let gt_lang =
             find_ground_truth_language(&item.source_language).unwrap_or(&item.source_language);
 
-        // LLM-based detection (if enabled)
+        // LLM-based detection (if enabled) — reuses the exact same detector
+        // (including think-block stripping and the whatlang fallbacks) as
+        // the /translate auto-detect path, so benchmark and endpoint
+        // detection can never drift apart.
         let llm_det = if use_llm_detect {
-            let pb = PromptBuilder::new();
-            let detect_prompt = pb.build_detect_prompt(&item.source);
-            match provider_manager
-                .translate(&detect_prompt.system, &detect_prompt.user)
-                .await
-            {
-                Ok(result) => {
-                    if let Some((lang, confidence)) = parse_detection_response(&result.text) {
-                        let correct = lang.internal_code == item.source_language
-                            || lang.name == gt_lang
-                            || lang.code == item.source_language;
-                        Some(DetectionResult {
-                            detected: lang.name.to_string(),
-                            confidence,
-                            correct,
-                        })
-                    } else {
-                        // Fallback to whatlang if LLM detection fails
-                        let fallback = crate::detection::WhatlangDetector
-                            .detect(&item.source)
-                            .await;
-                        Some(DetectionResult {
-                            detected: fallback.language.name.to_string(),
-                            confidence: fallback.confidence,
-                            correct: fallback.language.internal_code == item.source_language,
-                        })
-                    }
-                }
-                Err(_) => {
-                    // LLM failed, fallback to whatlang
-                    let fallback = crate::detection::WhatlangDetector
-                        .detect(&item.source)
-                        .await;
-                    Some(DetectionResult {
-                        detected: fallback.language.name.to_string(),
-                        confidence: fallback.confidence,
-                        correct: fallback.language.internal_code == item.source_language,
-                    })
-                }
-            }
+            let detector = crate::detection::LlmDetector::new(
+                provider_manager.clone(),
+                args.translation_syntax,
+            );
+            let det = detector.detect(&item.source).await;
+            Some(DetectionResult {
+                detected: det.language.name.to_string(),
+                confidence: det.confidence,
+                correct: det.language.internal_code == item.source_language
+                    || det.language.name == gt_lang
+                    || det.language.code == item.source_language,
+            })
         } else {
             None
         };
@@ -138,20 +153,32 @@ pub(crate) async fn run_benchmark(
             correct: whatlang_result.language.internal_code == item.source_language,
         };
 
-        // Translation
-        let mut pb = PromptBuilder::new();
-        pb.set_target_language(
-            LANGUAGES
-                .iter()
-                .find(|l| l.code == item.target_language || l.internal_code == item.target_language)
-                .map(|l| l.name)
-                .unwrap_or("English"),
+        // Translation prompt: the item's source language is known ground
+        // truth and is set explicitly (see benchmark_prompt).
+        let translation_prompt = benchmark_prompt(
+            args.translation_syntax,
+            &item.source_language,
+            &item.target_language,
+            &item.source,
         );
-        let translation_prompt = pb.build(&item.source);
         let translated = provider_manager
-            .translate(&translation_prompt.system, &translation_prompt.user)
+            .translate(&translation_prompt)
             .await
-            .map(|result| result.text)
+            .and_then(|result| {
+                if args.translation_syntax.strips_thinking_block() {
+                    // Thinking-strip choke point (StrippedResponse::payload):
+                    // an opening tag without a closing tag means a truncated
+                    // response — count it as an error for scoring.
+                    crate::postprocess::strip_thinking_block(&result.text)
+                        .payload()
+                        .map(str::to_string)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("truncated response (unclosed thinking block)")
+                        })
+                } else {
+                    Ok(result.text)
+                }
+            })
             .unwrap_or_else(|e| format!("[Error: {}]", e));
 
         // Compute sentence-level BLEU with proper tokenization via bleuscore

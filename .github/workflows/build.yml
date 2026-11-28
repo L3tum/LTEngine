@@ -12,6 +12,77 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  js-tests:
+    name: Frontend JS Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run JS tests
+        run: node --test ltengine/resources/static/inst-trans.test.js
+
+  browser-smoke:
+    name: Frontend Browser Smoke (jsdom)
+    runs-on: ubuntu-latest
+    # A hung jsdom run once consumed ~335 min of CI time; cap the job so
+    # a hang fails fast instead of burning the runner for hours.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Cache Rust toolchain and build artifacts
+        # The heaviest part of this job is a cold rustup install + cold
+        # `cargo build` of the whole workspace just to start the smoke
+        # server; cache the toolchain, crate registry, and target/ so a
+        # lockfile-stable run reuses them all.
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo
+            target
+          key: ${{ runner.os }}-rust-smoke-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-smoke-
+
+      - name: Cache npm package cache
+        # `npm ci` (smoke/package-lock.json) reads from this cache instead
+        # of the network when the lockfile is unchanged.
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-smoke-${{ hashFiles('smoke/package-lock.json') }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          source "$HOME/.cargo/env"
+          rustup default stable
+
+      - name: Install jsdom
+        # `npm ci` installs exactly what the committed smoke/package-lock.json
+        # pins (reproducible across CI runs); the default audit runs as part
+        # of it (a vendored-dependency audit hit is worth seeing in CI logs).
+        working-directory: smoke
+        run: npm ci --no-fund
+
+      - name: Run browser smoke
+        run: |
+          source "$HOME/.cargo/env"
+          sh smoke/run.sh 5052
+
   lint:
     name: Lint (fmt + clippy)
     runs-on: ubuntu-latest
