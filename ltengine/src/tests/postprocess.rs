@@ -57,7 +57,7 @@ fn test_strip_thinking_block() {
         crate::postprocess::strip_thinking_block(plain),
         StrippedResponse::Unchanged(s) if s.as_ptr() == plain.as_ptr()
     ));
-    // Documented low-risk seam (Bugs review): the opening tag is matched
+    // Documented low-risk seam: the opening tag is matched
     // by EXACT literal only. A model-emitted opening-tag variant
     // (uppercase, or a space after <) WITHOUT the exact literal closing
     // tag passes through unstripped — the closing literal is the reliable

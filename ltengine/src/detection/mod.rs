@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use crate::backend::ProviderManager;
+use crate::cli::Args;
 use crate::languages::{LangDetect, Language};
 use crate::prompt::PromptBuilder;
 
@@ -151,16 +152,20 @@ impl LanguageDetector for LlmDetector {
                                 detect_time_ms: 0, // placeholder, will be overwritten
                             }
                         } else {
-                            // LLM returned text we couldn't match — fallback to whatlang
-                            eprintln!(
-                                "LLM detection returned unparseable response ('{}'), falling back to whatlang",
-                                stripped
+                            // LLM returned text we couldn't match — fallback to whatlang.
+                            // Log only a 512-char preview: the response can echo
+                            // the user's input text, which shouldn't be written
+                            // to logs at full length.
+                            let preview: String = stripped.chars().take(512).collect();
+                            tracing::warn!(
+                                response_preview = %preview,
+                                "LLM detection returned unparseable response, falling back to whatlang"
                             );
                             crate::languages::detect_lang(text)
                         }
                     }
                     None => {
-                        eprintln!(
+                        tracing::warn!(
                             "LLM detection response was truncated (unclosed thinking block), falling back to whatlang"
                         );
                         crate::languages::detect_lang(text)
@@ -168,7 +173,7 @@ impl LanguageDetector for LlmDetector {
                 }
             }
             Err(e) => {
-                eprintln!("LLM detection failed: {}, falling back to whatlang", e);
+                tracing::warn!(error = %e, "LLM detection failed, falling back to whatlang");
                 crate::languages::detect_lang(text)
             }
         };
@@ -184,7 +189,7 @@ impl LanguageDetector for LlmDetector {
 /// /detect) so the detection prompt stays in-distribution with the
 /// translation prompt the model will then produce.
 pub fn create_detector(
-    args: &crate::Args,
+    args: &Args,
     syntax: crate::prompt::TranslationSyntax,
     provider_manager: &std::sync::Arc<ProviderManager>,
 ) -> Box<dyn LanguageDetector> {
@@ -193,4 +198,33 @@ pub fn create_detector(
     } else {
         Box::new(WhatlangDetector)
     }
+}
+
+/// Detect the language of each text in `texts` with the detector selected
+/// by `args` (LLM when `--llm-detect`, otherwise whatlang), running all
+/// detections concurrently and preserving input order (`result[i]`
+/// corresponds to `texts[i]`).
+///
+/// Shared by `/detect` and the `/translate` `source=auto` path — the
+/// orchestration (detector selection + parallel fan-out) used to be
+/// duplicated in both handlers (Arch M4). With `--llm-detect` each
+/// detection is a full backend round-trip that serializes through the
+/// process-wide backend-call budget inside `ProviderManager::translate`,
+/// so a serial loop would serialize N round-trips for an N-text batch.
+pub async fn detect_texts(
+    args: &crate::Args,
+    syntax: crate::prompt::TranslationSyntax,
+    provider_manager: &std::sync::Arc<ProviderManager>,
+    texts: &[String],
+) -> Vec<LangDetect> {
+    let detector = std::sync::Arc::new(create_detector(args, syntax, provider_manager));
+    let detect_futures: Vec<_> = texts
+        .iter()
+        .map(|text| {
+            let detector = std::sync::Arc::clone(&detector);
+            let text = text.clone();
+            async move { detector.detect(&text).await }
+        })
+        .collect();
+    futures::future::join_all(detect_futures).await
 }

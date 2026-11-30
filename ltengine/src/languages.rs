@@ -1,6 +1,8 @@
-use once_cell::sync::Lazy;
+//! Static language table and whatlang-based detection.
+
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use whatlang::{Detector, Lang};
 
 const LANGS: &[(&str, &str, &str, &str)] = &[
@@ -72,7 +74,7 @@ pub struct Language {
     pub zh_name: &'static str,
 }
 
-pub static LANGUAGES: Lazy<Vec<Language>> = Lazy::new(|| {
+pub static LANGUAGES: LazyLock<Vec<Language>> = LazyLock::new(|| {
     // ponytail: targets are static for process lifetime; Box::leak is a conscious trade-off
     // to avoid adding dynamic allocation per language lookup at runtime.
     // This leaks ~50 small Vec<&str> allocations permanently, acceptable for a single-shot daemon.
@@ -106,19 +108,20 @@ pub static LANGUAGES: Lazy<Vec<Language>> = Lazy::new(|| {
         .collect()
 });
 
-static LANGUAGES_MAP: Lazy<HashMap<&'static str, &'static Language>> = Lazy::new(|| {
+static LANGUAGES_MAP: LazyLock<HashMap<&'static str, &'static Language>> = LazyLock::new(|| {
     LANGUAGES
         .iter()
         .map(|lang| (lang.internal_code, lang))
         .collect()
 });
 
-static CODE_TO_INTERNAL_CODE_MAP: Lazy<HashMap<&'static str, &'static str>> = Lazy::new(|| {
-    LANGUAGES
-        .iter()
-        .map(|lang| (lang.code, lang.internal_code))
-        .collect()
-});
+static CODE_TO_INTERNAL_CODE_MAP: LazyLock<HashMap<&'static str, &'static str>> =
+    LazyLock::new(|| {
+        LANGUAGES
+            .iter()
+            .map(|lang| (lang.code, lang.internal_code))
+            .collect()
+    });
 
 pub fn get_language_from_code(code: &str) -> Option<&'static Language> {
     let internal_code = CODE_TO_INTERNAL_CODE_MAP.get(code).copied().unwrap_or(code);
@@ -132,14 +135,19 @@ pub struct LangDetect {
     pub detect_time_ms: u64,
 }
 
-pub fn detect_lang(q: &str) -> LangDetect {
+/// The whatlang detector configured with the project's language allowlist,
+/// built ONCE (the allowlist is static for the process lifetime — building
+/// it + the detector per call was pure per-request overhead).
+static WHATLANG_DETECTOR: LazyLock<Detector> = LazyLock::new(|| {
     let allowlist: Vec<Lang> = LANGUAGES
         .iter()
         .filter_map(|l| l.lang_detect.copied())
         .collect();
+    Detector::with_allowlist(allowlist)
+});
 
-    let detector = Detector::with_allowlist(allowlist);
-    if let Some(info) = detector.detect(q) {
+pub fn detect_lang(q: &str) -> LangDetect {
+    if let Some(info) = WHATLANG_DETECTOR.detect(q) {
         let lang = info.lang();
         let confidence = info.confidence();
 
@@ -153,10 +161,9 @@ pub fn detect_lang(q: &str) -> LangDetect {
             })
             .unwrap_or_else(|| {
                 // ponytail: silently falling back to English could mask bugs; add a warning
-                eprintln!(
-                    "warning: whatlang detected '{}' ({:?}) not in our language allowlist, falling back to English",
-                    lang.eng_name(),
-                    lang,
+                tracing::warn!(
+                    detected = %lang.eng_name(),
+                    "whatlang detected a language outside the allowlist, falling back to English"
                 );
                 LangDetect {
                     language: &LANGUAGES[0],

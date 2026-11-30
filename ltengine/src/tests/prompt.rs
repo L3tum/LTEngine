@@ -24,7 +24,7 @@ async fn test_prompt_builder() {
     assert!(prompt.user.contains("Hello!"));
 }
 
-/// Default-syntax TONE arm (review Tests-m1): `formal`/`informal` append
+/// Default-syntax TONE arm: `formal`/`informal` append
 /// their instruction to the system prompt; `neutral`, `None`, and unknown
 /// tones append nothing (the tone field is otherwise a no-op in default
 /// syntax).
@@ -50,7 +50,7 @@ fn test_default_prompt_tone_arm() {
     }
 }
 
-/// Default-syntax `format=html` arm (review Tests-m1): the system prompt
+/// Default-syntax `format=html` arm: the system prompt
 /// carries the HTML-preservation clause; text format does not.
 #[test]
 fn test_default_prompt_html_format_clause() {
@@ -215,7 +215,7 @@ fn test_benchmark_prompt_unknown_languages_use_builder_defaults() {
 /// Index-Translate scaffold format byte-for-byte: same subject line, same
 /// section layout, same numbering (hard lines first, then soft lines,
 /// continuing the counter). With constraints the scaffold is sent ALONE —
-/// the generic instruction line is not stacked on top (review H2).
+/// the generic instruction line is not stacked on top.
 #[test]
 fn test_inst_trans_scaffold_format_explicit_source() {
     use crate::prompt::InstTransConstraints;
@@ -234,7 +234,7 @@ fn test_inst_trans_scaffold_format_explicit_source() {
 
     let prompt = pb.build("hello world");
     let expected_scaffold = "请将以下英语小说翻译成中文，并且严格遵循所有约束要求。\n\n【源文】\nhello world\n\n【约束要求】\n1. 【硬性要求】保持简短\n2. 【硬性要求】使用敬语\n3. 【注意】正式语气\n\n只输出译文，不要有任何额外说明。";
-    // The scaffold alone — no generic instruction line on top (review H2).
+    // The scaffold alone — no generic instruction line on top.
     assert_eq!(prompt.user, expected_scaffold);
     assert!(prompt.system.is_none());
     assert_eq!(prompt.temperature, Some(0.0));
@@ -258,7 +258,7 @@ fn test_inst_trans_scaffold_format_auto_source() {
     }));
 
     let prompt = pb.build("hello world");
-    // Scaffold alone (no generic line stacked on top, review H2); the
+    // Scaffold alone (no generic line stacked on top); the
     // subject line uses only the genre word — no source language name
     // because the source is "auto".
     assert!(
@@ -330,7 +330,7 @@ fn test_all_languages_have_nonempty_zh_names() {
     }
 }
 
-/// `format=html` WITH instTrans constraints (review H2): the scaffold is
+/// `format=html` WITH instTrans constraints: the scaffold is
 /// the only instruction sent, so the HTML-preservation clause must live
 /// in the scaffold header — it must not be lost with the generic line.
 #[test]

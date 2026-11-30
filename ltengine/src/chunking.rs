@@ -434,4 +434,30 @@ mod chunk_tests {
             vec!["好".to_string(), "好".to_string(), "好".to_string()]
         );
     }
+
+    /// Performance-regression guard: `chunk_text` is
+    /// documented O(L). A wall-clock bound on a 500k-character input
+    /// catches an accidental O(L²) regression cheaply — a linear pass
+    /// takes single-digit milliseconds even in a debug build, while
+    /// O(L²) at this size would take minutes (and hang the test binary).
+    // Wall-clock perf guards are meaningless (and false-failing) under
+    // the MIRI interpreter — 100–1000× slower than native execution.
+    #[cfg(not(miri))]
+    #[test]
+    fn test_chunk_text_large_input_is_linear() {
+        let text = "a".repeat(500_000);
+        let start = std::time::Instant::now();
+        let chunks = chunk_text(&text, 256);
+        let elapsed = start.elapsed();
+        // 1953 full 256-char chunks + one 32-char remainder.
+        assert_eq!(chunks.len(), 500_000 / 256 + 1);
+        assert_eq!(
+            chunks.iter().map(|c| c.chars().count()).sum::<usize>(),
+            500_000
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "chunk_text(500k chars, size 256) took {elapsed:?}: expected O(L), suspected O(L²) regression"
+        );
+    }
 }

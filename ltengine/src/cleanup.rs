@@ -1,22 +1,22 @@
-/// Cleanup module for removing Unicode poisoning/fingerprinting from LLM output.
-///
-/// Strips zero-width characters, bidirectional marks, directional overrides,
-/// C0 control characters (except newline/tab), and similar "invisible" Unicode.
-/// Soft hyphens (U+00AD) are replaced with normal hyphens to preserve word boundaries.
-///
-/// Returns a `CleanupResult` with the cleaned string, the count of characters
-/// that were removed (stripped), and the count of characters that were replaced
-/// (e.g., soft hyphens replaced with normal hyphens).
-///
-/// ## Characters stripped (removed)
-/// - Zero-width characters: U+200B, U+200C, U+200D, U+FEFF
-/// - Bidirectional marks: U+200E, U+200F
-/// - Directional overrides: U+202A–U+202E, U+2066–U+2069
-/// - Other Unicode controls: U+206A–U+206F
-/// - C0 controls (except \n and \t): U+0000–U+0008, U+000B–U+000C, U+000E–U+001F
-///
-/// ## Characters replaced
-/// - Soft hyphen (U+00AD) → normal hyphen (U+002D)
+//! Cleanup module for removing Unicode poisoning/fingerprinting from LLM output.
+//!
+//! Strips zero-width characters, bidirectional marks, directional overrides,
+//! C0 control characters (except newline/tab), and similar "invisible" Unicode.
+//! Soft hyphens (U+00AD) are replaced with normal hyphens to preserve word boundaries.
+//!
+//! Returns a `CleanupResult` with the cleaned string, the count of characters
+//! that were removed (stripped), and the count of characters that were replaced
+//! (e.g., soft hyphens replaced with normal hyphens).
+//!
+//! ## Characters stripped (removed)
+//! - Zero-width characters: U+200B, U+200C, U+200D, U+FEFF
+//! - Bidirectional marks: U+200E, U+200F
+//! - Directional overrides: U+202A–U+202E, U+2066–U+2069
+//! - Other Unicode controls: U+206A–U+206F
+//! - C0 controls (except \n and \t): U+0000–U+0008, U+000B–U+000C, U+000E–U+001F
+//!
+//! ## Characters replaced
+//! - Soft hyphen (U+00AD) → normal hyphen (U+002D)
 pub struct CleanupResult {
     /// Cleaned output string
     pub cleaned: String,

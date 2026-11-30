@@ -1,3 +1,5 @@
+//! ASCII art banner printed at server startup.
+
 pub fn print_banner() {
     println!(
         r#"

@@ -377,48 +377,6 @@ select {
   display: flex;
 }
 
-.btn-switch-type {
-  background-color: var(--sec-bg-color);
-  color: var(--fg-color);
-  display: flex;
-  align-items: center;
-  margin: .5rem;
-}
-
-.btn-switch-type:focus {
-  background-color: inherit;
-}
-
-.btn-switch-type:hover {
-  background-color: var(--sec-bg-color);
-}
-
-.btn-switch-type.active {
-  background-color: var(--accent-color);
-  color: #FFF;
-}
-
-.btn-switch-type.active .material-icons {
-  color: #FFF;
-}
-
-.file-dropzone {
-  font-size: 1.1rem;
-  background: var(--sec-bg-color);
-  border: 1px solid var(--border-color);
-  padding: 1rem 2rem 1rem 1.5rem;
-  min-height: 220px;
-  position: relative;
-}
-
-.dropzone-content {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-
-  transform: translate(-50%, -50%);
-}
-
 .btn-action {
   display: flex;
   align-items: center;
@@ -427,10 +385,6 @@ select {
   background: none;
   border: none;
   cursor: pointer;
-}
-
-.btn-blue {
-  color: #1565C0;
 }
 
 .btn-action:disabled {
@@ -443,18 +397,6 @@ select {
 
 .btn-action .material-icons {
   font-size: 1.35rem;
-}
-
-#translation-type-btns {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  margin: -.5rem;
-}
-
-.btn-text {
-  display: none;
-  margin-left: 1em;
 }
 
 #translation-form {
@@ -571,12 +513,6 @@ code[class*="language-"], pre[class*="language-"] {
 
 textarea:disabled{
   opacity: 0.5;
-}
-
-@media (min-width: 280px) {
-  .btn-text {
-    display: inline;
-  }
 }
 
 @media (max-width: 760px) {

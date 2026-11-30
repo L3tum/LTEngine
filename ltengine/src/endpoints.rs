@@ -1,7 +1,7 @@
 //! Miscellaneous endpoints: health, languages, settings, stubs.
 
 use actix_web::{HttpResponse, Responder, get, post, web};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::backend::ProviderManager;
 use crate::cli::Args;
@@ -31,7 +31,7 @@ pub async fn backend_health(provider_manager: web::Data<Arc<ProviderManager>>) -
         Err(e) => {
             // The error includes the backend URL — keep it in the server
             // log, not in the API response.
-            eprintln!("backend health check failed: {}", e);
+            tracing::warn!(error = %e, "backend health check failed");
             HttpResponse::ServiceUnavailable().json(serde_json::json!({
                 "status": "error",
                 "backend": "Backend is not reachable"
@@ -59,9 +59,17 @@ pub async fn suggest() -> Result<HttpResponse, ErrorResponse> {
 }
 
 /// GET /languages — list all supported languages.
+///
+/// The language table is static for the process lifetime, so the JSON
+/// body is serialized ONCE (previously every request re-serialized the
+/// same 50-language array).
 #[get("/languages")]
 pub async fn get_languages() -> impl Responder {
-    HttpResponse::Ok().json(&*LANGUAGES)
+    static LANGUAGES_JSON: LazyLock<String> =
+        LazyLock::new(|| serde_json::to_string(&*LANGUAGES).expect("LANGUAGES is serializable"));
+    HttpResponse::Ok()
+        .content_type("application/json")
+        .body(LANGUAGES_JSON.as_str())
 }
 
 /// GET /frontend/settings — frontend configuration.
@@ -71,7 +79,6 @@ pub async fn get_frontend_settings(args: web::Data<Arc<Args>>) -> impl Responder
         "apiKeys": false,
         "charLimit": args.char_limit,
         "chunkSize": args.chunk_size,
-        "filesTranslation": false,
         "frontendTimeout": 1000,
         "keyRequired": !args.api_key.is_empty(),
         "language": {
@@ -85,8 +92,6 @@ pub async fn get_frontend_settings(args: web::Data<Arc<Args>>) -> impl Responder
             }
         },
         "tone": ["neutral", "formal", "informal"],
-        "translationSyntax": args.translation_syntax.to_string(),
-        "suggestions": false,
-        "supportedFilesFormat": []
+        "translationSyntax": args.translation_syntax.to_string()
     }))
 }

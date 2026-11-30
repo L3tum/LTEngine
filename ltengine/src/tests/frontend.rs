@@ -1,5 +1,5 @@
 //! Frontend asset shape: index.html script order, /frontend/settings and
-//! /languages shapes, CSP on static responses.
+//! /languages shapes, CSP + Cache-Control on static responses.
 
 use super::support::*;
 use crate::prompt::TranslationSyntax;
@@ -120,10 +120,10 @@ fn test_frontend_inst_trans_no_client_side_assembly() {
 }
 
 /// index.html load order + deferral — pin only the two dependencies that
-/// actually exist (Architecture review: the old test ordered three scripts
-/// because inst-trans.js mixed the Prism config with the instTrans helpers;
-/// the Prism config now lives in prism-config.js, so each dependency maps
-/// to exactly one pair of files):
+/// actually exist (the old test ordered three scripts because inst-trans.js
+/// mixed the Prism config with the instTrans helpers; the Prism config now
+/// lives in prism-config.js, so each dependency maps to exactly one pair
+/// of files):
 ///
 /// * prism-config.js before prism.min.js — the vendored Prism reads
 ///   `window.Prism.manual` once at load time, so the config must execute
@@ -131,8 +131,8 @@ fn test_frontend_inst_trans_no_client_side_assembly() {
 /// * inst-trans.js before app.js — app.js calls instTransConstraintLines
 ///   declared in inst-trans.js (it would throw at runtime if reversed).
 ///
-/// All five trailing scripts are `defer`red (Performance L-1: they must
-/// not block first paint). `defer` preserves document execution order
+/// All five trailing scripts are `defer`red (they must not block first
+/// paint). `defer` preserves document execution order
 /// (after parsing, in order, before DOMContentLoaded), so the dependencies
 /// above hold unchanged; the pins below fail if either the deferral or
 /// the order regresses. Deferring only the two small new scripts would
@@ -314,6 +314,73 @@ async fn test_static_responses_carry_csp_header() {
     // build.rs) and must not be served.
     let req = actix_test::TestRequest::get()
         .uri("/static/inst-trans.test.js")
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 404);
+}
+
+/// Cache-Control values per asset class (pins
+/// `static_handler::cache_control_for`): project-edited files are
+/// `no-cache` so a server upgrade is picked up without a cache purge;
+/// vendor assets are `public, max-age=31536000, immutable` because they
+/// never change under a given binary. Extending the project-edited list
+/// requires updating both `cache_control_for` and this test.
+#[actix_web::test]
+async fn test_static_responses_cache_control() {
+    let app = actix_test::init_service(
+        App::new().default_service(web::to(crate::static_handler::serve_static)),
+    )
+    .await;
+
+    // Project-edited files — revalidated on every load (`no-cache`).
+    // `/` serves `index.html` through serve_static's root branch.
+    for uri in [
+        "/",
+        "/static/app.js",
+        "/static/inst-trans.js",
+        "/static/css/main.css",
+        "/static/prism-config.js",
+    ] {
+        let req = actix_test::TestRequest::get().uri(uri).to_request();
+        let resp = actix_test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 200, "{uri} should be served");
+        let cache_control = resp
+            .headers()
+            .get("Cache-Control")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("<no Cache-Control header>");
+        assert_eq!(
+            cache_control, "no-cache",
+            "{uri} is a project-edited file and must be served no-cache (got {cache_control:?})"
+        );
+    }
+
+    // Vendor assets — immutable, cacheable for a year.
+    for uri in [
+        "/static/js/prism.min.js",
+        "/static/js/materialize.min.js",
+        "/static/js/vue2.js",
+        "/static/css/materialize.min.css",
+        "/static/css/prism.min.css",
+        "/static/fonts/MaterialIcons-Regular.woff2",
+    ] {
+        let req = actix_test::TestRequest::get().uri(uri).to_request();
+        let resp = actix_test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 200, "{uri} should be served");
+        let cache_control = resp
+            .headers()
+            .get("Cache-Control")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("<no Cache-Control header>");
+        assert_eq!(
+            cache_control, "public, max-age=31536000, immutable",
+            "{uri} is a vendor asset and must be served immutable (got {cache_control:?})"
+        );
+    }
+
+    // A missing file is 404 (unknown paths are not served at all).
+    let req = actix_test::TestRequest::get()
+        .uri("/static/does-not-exist.js")
         .to_request();
     let resp = actix_test::call_service(&app, req).await;
     assert_eq!(resp.status(), 404);

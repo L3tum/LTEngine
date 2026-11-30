@@ -4,10 +4,6 @@ members = [
     "ltengine",
 ]
 
-[workspace.dependencies]
-tracing = "0.1"
-tracing-core = "0.1"
-
 [workspace.lints.rust]
 missing_docs = { level = "warn" }
 missing_debug_implementations = { level = "warn" }

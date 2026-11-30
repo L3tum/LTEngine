@@ -50,7 +50,6 @@ document.addEventListener('DOMContentLoaded', function(){
             loadingTranslation: false,
             inputText: "",
             inputTextareaHeight: 250,
-            savedTanslatedText: "",
             translatedText: "",
             output: "",
             charactersLimit: -1,
@@ -59,15 +58,6 @@ document.addEventListener('DOMContentLoaded', function(){
 
             copyTextLabel: "Copy text",
 
-            suggestions: false,
-            isSuggesting: false,
-
-            supportedFilesFormat : [],
-            translationType: "text",
-            inputFile: false,
-            loadingFileTranslation: false,
-            translatedFileUrl: false,
-            filesTranslation: true,
             frontendTimeout: 500,
             tone: "neutral",
 
@@ -91,7 +81,7 @@ document.addEventListener('DOMContentLoaded', function(){
 
             const langsRequest = new XMLHttpRequest();
             langsRequest.open("GET", BaseUrl + "/languages", true);
-            
+
             settingsRequest.onload = function() {
                 if (this.status >= 200 && this.status < 400) {
                     self.settings = JSON.parse(this.response);
@@ -99,9 +89,6 @@ document.addEventListener('DOMContentLoaded', function(){
                     self.targetLang = self.settings.language.target.code;
                     self.tone = self.settings.tone ? self.settings.tone[0] : "neutral";
                     self.charactersLimit = self.settings.charLimit;
-                    self.suggestions = self.settings.suggestions;
-                    self.supportedFilesFormat = self.settings.supportedFilesFormat;
-                    self.filesTranslation = self.settings.filesTranslation;
                     self.frontendTimeout = self.settings.frontendTimeout;
                     // Pre-select the instTrans switch when the server-level
                     // default syntax is index-translate (the server is
@@ -136,8 +123,6 @@ document.addEventListener('DOMContentLoaded', function(){
 
         },
         updated: function(){
-            if (this.isSuggesting) return;
-
             M.FormSelect.init(this.$refs.sourceLangDropdown);
             M.FormSelect.init(this.$refs.targetLangDropdown);
 
@@ -248,14 +233,8 @@ document.addEventListener('DOMContentLoaded', function(){
                 lines.push('console.log(await res.json());');
                 return lines.join("\n");
             },
-            supportedFilesFormatFormatted: function() {
-                return this.supportedFilesFormat.join(', ');
-            },
             isHtml: function(){
                 return htmlRegex.test(this.inputText);
-            },
-            canSendSuggestion: function(){
-                return this.translatedText.trim() !== "" && this.translatedText !== this.savedTanslatedText;
             },
             targetLangs: function(){
                 if (!this.sourceLang) return this.langs;
@@ -268,16 +247,24 @@ document.addEventListener('DOMContentLoaded', function(){
                     });
                     return tgtLangs;
                 }
-            },
-            disableInput: function(){
-                return false && this.apiKey === "";
             }
         },
         filters: {
             escape: function(v){
                 return JSON.stringify(v);
             },
+            // Prism.highlight re-parses the whole string on every call, and
+            // `requestCode` re-evaluates on every keystroke (it depends on
+            // inputText) — at the 50k-char limit that is O(n²) syntax
+            // highlighting on a growing string. Above the threshold the
+            // pane skips highlighting (a cosmetic loss in a copy-paste
+            // template) and HTML-escapes instead — required because the
+            // pane is injected via v-html.
+            // The 5000 threshold is deliberately ≈ the server's default --chunk-size (5000), so text up to one chunk still gets highlighted.
             highlight: function(v){
+                if (typeof v === "string" && v.length > 5000) {
+                    return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                }
                 return Prism.highlight(v, Prism.languages.javascript, 'javascript');
             }
         },
@@ -289,8 +276,6 @@ document.addEventListener('DOMContentLoaded', function(){
                 }
             },
             swapLangs: function(e){
-                this.closeSuggestTranslation(e);
-
                 // Make sure that we can swap
                 // by checking that the current target language
                 // has source language as target
@@ -325,9 +310,6 @@ document.addEventListener('DOMContentLoaded', function(){
                 history.replaceState(null, '', newRelativePathQuery);
             },
             handleInput: function(e){
-                if (this.disableInput) return;
-                this.closeSuggestTranslation(e)
-
                 this.updateQueryParam('source', this.sourceLang)
                 this.updateQueryParam('target', this.targetLang)
                 this.updateQueryParam('tone', this.tone)
@@ -463,61 +445,6 @@ document.addEventListener('DOMContentLoaded', function(){
                     }, 1500);
                 }
             },
-            suggestTranslation: function(e) {
-                e.preventDefault();
-                this.savedTanslatedText = this.translatedText
-
-                this.isSuggesting = true;
-                this.$nextTick(() => {
-                    this.$refs.translatedTextarea.focus();
-                });
-            },
-            closeSuggestTranslation: function(e) {
-                if(this.isSuggesting) {
-                    e.preventDefault();
-                    // this.translatedText = this.savedTanslatedText
-                }
-
-                this.isSuggesting = false;
-            },
-            sendSuggestion: function(e) {
-                e.preventDefault();
-
-                var self = this;
-
-                var request = new XMLHttpRequest();
-                self.transRequest = request;
-
-                var data = new FormData();
-                data.append("q", self.inputText);
-                data.append("s", self.translatedText);
-                data.append("source", self.sourceLang);
-                data.append("target", self.targetLang);
-                data.append("api_key", self.apiKey);
-
-                request.open('POST', BaseUrl + '/suggest', true);
-                request.onload = function() {
-                    try{
-                        var res = JSON.parse(this.response);
-                        if (res.success){
-                            M.toast({html: "Thanks for your correction. Note the suggestion will not take effect right away." })
-                            self.closeSuggestTranslation(e)
-                        }else{
-                            throw new Error(res.error || "Unknown error");
-                        }
-                    }catch(e){
-                        self.error = e.message;
-                        self.closeSuggestTranslation(e)
-                    }
-                };
-
-                request.onerror = function() {
-                    self.error = "Cannot load /suggest";
-                    self.loadingTranslation = false;
-                };
-
-                request.send(data);
-            },
             deleteText: function(e){
                 e.preventDefault();
                 // Same as the empty-input path in handleInput: invalidate
@@ -531,18 +458,6 @@ document.addEventListener('DOMContentLoaded', function(){
                 this.loadingTranslation = false;
                 this.$refs.inputTextarea.focus();
             },
-            switchType: function(type) {
-                this.translationType = type;
-            },
-            handleInputFile: function(e) {
-                this.inputFile = e.target.files[0];
-            },
-            removeFile: function(e) {
-              e.preventDefault()
-              this.inputFile = false;
-              this.translatedFileUrl = false;
-              this.loadingFileTranslation = false;
-            },
             refreshOnce: function(){
                 var lastRefreshed = parseInt(localStorage.getItem("refreshed") || 0);
                 var now = new Date().getTime();
@@ -551,72 +466,6 @@ document.addEventListener('DOMContentLoaded', function(){
                     window.location.reload();
                     return true;
                 }
-            },
-            translateFile: function(e) {
-                e.preventDefault();
-                if (this.disableInput) return;
-
-                let self = this;
-                let translateFileRequest = new XMLHttpRequest();
-
-                translateFileRequest.open("POST", BaseUrl + "/translate_file", true);
-
-                let data = new FormData();
-                data.append("file", this.inputFile);
-                data.append("source", this.sourceLang);
-                data.append("target", this.targetLang);
-                data.append("api_key", this.apiKey);
-
-                this.loadingFileTranslation = true
-
-                translateFileRequest.onload = function()  {
-                    if (translateFileRequest.readyState === 4 && translateFileRequest.status === 200) {
-                        try{
-                            
-                            if (this.status === 400){
-                                if (self.refreshOnce()) return;
-                            }
-                            
-                            self.loadingFileTranslation = false;
-
-                            let res = JSON.parse(this.response);
-                            if (res.translatedFileUrl){
-                                self.translatedFileUrl = res.translatedFileUrl;
-
-                                let link = document.createElement("a");
-                                link.href = self.translatedFileUrl;
-                                link.download = "";
-                                link.click();
-                                handleNotification("Translation Complete", "Finished translating " + self.inputFile.name + ".");
-                            }else{
-                                throw new Error(res.error || "Unknown error");
-                            }
-
-                        }catch(e){
-                            self.error = e.message;
-                            self.loadingFileTranslation = false;
-                            self.inputFile = false;
-                            handleNotification("Translation Failed", e.message);
-                        }
-                    }else{
-                        let res = JSON.parse(this.response);
-                        self.error = res.error || "Unknown error";
-                        self.loadingFileTranslation = false;
-                        self.inputFile = false;
-                        handleNotification("Translation Failed", self.error);
-                    }
-                }
-
-                translateFileRequest.onerror = function() {
-                    const message = "Cannot load /translate_file";
-                    self.error = message;
-                    self.loadingFileTranslation = false;
-                    self.inputFile = false;
-                    handleNotification("Translation Failed", message);
-                };
-
-                translateFileRequest.send(data);
-                Notification.requestPermission();
             }
         }
     });
@@ -673,16 +522,6 @@ function handleLangsResponse(self, response) {
     self.loading = false;
 }
 
-/**
- * @param {string} title
- * @param {string} body
- */
-function handleNotification(title, body) {
-  new Notification(title, {
-      body,
-      tag: 'ltengine'
-  });
-}
 
 /**
  * @param {object} langDropdown
@@ -721,49 +560,49 @@ function setApiKey(){
 
 // Color scheme handling
 function getPreferredColorScheme(){
-  var systemScheme = 'light';
-  if(window.matchMedia('(prefers-color-scheme: dark)').matches){
-    systemScheme = 'dark';
-  }
-  var chosenScheme = systemScheme;
+    var systemScheme = 'light';
+    if(window.matchMedia('(prefers-color-scheme: dark)').matches){
+        systemScheme = 'dark';
+    }
+    var chosenScheme = systemScheme;
 
-  if(localStorage.getItem("scheme")){
-    chosenScheme = localStorage.getItem("scheme");
-  }
+    if(localStorage.getItem("scheme")){
+        chosenScheme = localStorage.getItem("scheme");
+    }
 
-  if(systemScheme === chosenScheme){
-    localStorage.removeItem("scheme");
-  }
+    if(systemScheme === chosenScheme){
+        localStorage.removeItem("scheme");
+    }
 
-  return chosenScheme;
+    return chosenScheme;
 }
 
 // Write chosen color scheme to local storage
 // Unless the system scheme matches the stored scheme, in which case... remove from local storage
 function savePreferredColorScheme(scheme){
-  var systemScheme = 'light';
+    var systemScheme = 'light';
 
-  if(window.matchMedia('(prefers-color-scheme: dark)').matches){
-    systemScheme = 'dark';
-  }
+    if(window.matchMedia('(prefers-color-scheme: dark)').matches){
+        systemScheme = 'dark';
+    }
 
-  if(systemScheme === scheme){
-    localStorage.removeItem("scheme");
-  } else {
-    localStorage.setItem("scheme", scheme);
-  }
+    if(systemScheme === scheme){
+        localStorage.removeItem("scheme");
+    } else {
+        localStorage.setItem("scheme", scheme);
+    }
 
 }
 
 // Get the current scheme, and apply the opposite
 function toggleColorScheme(){
-  let newScheme = "light";
-  let scheme = getPreferredColorScheme();
-  if (scheme === "light"){
-    newScheme = "dark";
-  }
+    let newScheme = "light";
+    let scheme = getPreferredColorScheme();
+    if (scheme === "light"){
+        newScheme = "dark";
+    }
 
-  applyPreferredColorScheme(newScheme);
+    applyPreferredColorScheme(newScheme);
 }
 
 // Apply the chosen color scheme by traversing stylesheet rules, and applying a medium.

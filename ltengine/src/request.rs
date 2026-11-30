@@ -228,9 +228,20 @@ pub fn check_params(
         status: 400,
     })?;
 
+    // Distinguish "q absent" (above) from "q present but blank": a batch
+    // item that is empty/whitespace is not a missing parameter — the
+    // message must say what is actually wrong, or clients will report
+    // "missing q" when they plainly sent one.
     if q.is_empty_or_blank() {
+        let items = q.as_slice();
+        let blank = items.iter().filter(|s| s.trim().is_empty()).count();
+        let msg = if items.is_empty() || blank == items.len() {
+            "Invalid request: q parameter is empty".to_string()
+        } else {
+            format!("Invalid request: q contains {blank} blank item(s)")
+        };
         return Err(ErrorResponse {
-            error: "Invalid request: missing q parameter".to_string(),
+            error: msg,
             status: 400,
         });
     }

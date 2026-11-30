@@ -47,7 +47,7 @@ pub struct Args {
     )]
     pub chunk_size: usize,
 
-    /// Maximum number of concurrent backend LLM calls per /translate request: chunks of a long text, the texts of a batch `q`, and (with `--llm-detect`) detection calls all acquire a permit from this bound (must be >= 1) (env var: LTE_MAX_PARALLEL)
+    /// Maximum number of concurrent backend LLM calls **process-wide** (one shared semaphore): chunks of a long text, the texts of a batch `q`, and (with `--llm-detect`) detection calls from ALL requests acquire a permit from this bound (must be >= 1) (env var: LTE_MAX_PARALLEL)
     #[arg(
         long,
         env = "LTE_MAX_PARALLEL",
@@ -91,6 +91,22 @@ pub struct Args {
     /// Interval in seconds for periodic model availability rechecks (0 to disable) (env var: LTE_MODEL_RECHECK_INTERVAL)
     #[arg(long, env = "LTE_MODEL_RECHECK_INTERVAL", default_value_t = 30)]
     pub model_recheck_interval: u64,
+
+    /// Per-request deadline in seconds for the whole translation request
+    /// (detection + all chunks, all retries). 0 disables the deadline
+    /// (default: a long local job is allowed to run to completion).
+    /// When set, a request that exceeds the deadline fails with 504
+    /// instead of holding a slot in the backend-call budget indefinitely
+    /// (env var: LTE_REQUEST_DEADLINE)
+    #[arg(long, env = "LTE_REQUEST_DEADLINE", default_value_t = 0)]
+    pub request_deadline: u64,
+
+    /// Timeout in seconds for a single backend HTTP call (connection +
+    /// full response). Bounds a hung backend so one call cannot hold a
+    /// slot in the backend-call budget forever; 0 disables the per-call
+    /// timeout entirely (env var: LTE_BACKEND_TIMEOUT)
+    #[arg(long, env = "LTE_BACKEND_TIMEOUT", default_value_t = 120)]
+    pub backend_timeout: u64,
 
     /// Enable language detection via LLM (env var: LTE_LLM_DETECT)
     #[arg(long = "llm-detect", env = "LTE_LLM_DETECT", action)]

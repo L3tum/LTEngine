@@ -1,11 +1,10 @@
 //! Language detection endpoint.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
-use futures::future;
 use std::sync::Arc;
 
 use crate::cli::Args;
-use crate::detection::create_detector;
+use crate::detection::detect_texts;
 use crate::error_response::ErrorResponse;
 use crate::request::{check_params, parse_payload};
 
@@ -22,40 +21,24 @@ pub async fn detect(
 
     let q = body.q.as_ref().expect("q was validated by check_params");
 
-    let detector: Box<dyn crate::detection::LanguageDetector> = if args.llm_detect {
-        if let Some(pm) = provider_manager {
-            create_detector(&args, args.translation_syntax, &pm)
-        } else {
-            return Err(ErrorResponse {
-                error: "Provider manager not available; cannot use LLM detection".to_string(),
-                status: 500,
-            });
-        }
-    } else {
-        Box::new(crate::detection::WhatlangDetector)
-    };
-    let detector = Arc::new(detector);
+    // In BOTH server modes the provider manager is required: app.rs
+    // always registers it as app data, and `detect_texts` takes it
+    // unconditionally (even when whatlang would run locally, the
+    // orchestration hands the manager through). A deployment without it
+    // cannot serve /detect at all, so this is a server misconfiguration,
+    // not a missing optional feature.
+    let provider_manager = provider_manager.as_ref().ok_or_else(|| ErrorResponse {
+        error: "Provider manager not available; cannot detect languages".to_string(),
+        status: 500,
+    })?;
 
-    // Texts run in parallel (bounded by the same semaphore discipline as
-    // /translate — with --llm-detect each call is a full backend
-    // round-trip, so a serial loop would serialize N round-trips for an
-    // N-text batch). join_all preserves input order, so `result[i]`
-    // corresponds to `q[i]`.
-    let semaphore = Arc::new(tokio::sync::Semaphore::new(args.max_parallel));
-    let detect_futures: Vec<_> = q
-        .as_slice()
-        .iter()
-        .map(|text| {
-            let detector = Arc::clone(&detector);
-            let semaphore = Arc::clone(&semaphore);
-            let text = text.clone();
-            async move {
-                let _permit = semaphore.acquire().await;
-                detector.detect(&text).await
-            }
-        })
-        .collect();
-    let detected = future::join_all(detect_futures).await;
+    let detected = detect_texts(
+        &args,
+        args.translation_syntax,
+        provider_manager,
+        q.as_slice(),
+    )
+    .await;
 
     let results = detected
         .iter()

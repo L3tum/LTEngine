@@ -1,3 +1,9 @@
+//! JSON error responses for the HTTP layer.
+//!
+//! [`ErrorResponse`] is the wire shape of every non-2xx answer LTEngine
+//! sends (a `{"error": "..."}` body plus an HTTP status), and the `Into`/
+//! `ResponseError` impls let handlers return it directly.
+
 use actix_web::http::StatusCode;
 use actix_web::{HttpResponse, ResponseError, body::BoxBody};
 use serde::Serialize;
@@ -29,9 +35,15 @@ impl ResponseError for ErrorResponse {
 
 impl From<actix_web::Error> for ErrorResponse {
     fn from(err: actix_web::Error) -> Self {
+        let status = err.as_response_error().status_code().as_u16();
+        // The full framework error string goes to the server log, not the
+        // client: actix's payload/body-limit errors embed the CONFIGURED
+        // limit size (and JSON errors can embed field paths), which is
+        // server configuration, not request feedback.
+        tracing::warn!(error = %err, "request payload error");
         ErrorResponse {
-            error: err.to_string(),
-            status: err.as_response_error().status_code().as_u16(),
+            error: "Invalid request payload".to_string(),
+            status,
         }
     }
 }

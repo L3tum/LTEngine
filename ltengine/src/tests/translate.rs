@@ -87,8 +87,8 @@ async fn test_cleanup_reporting_disabled_no_reports() {
 
 /// `--disable-cleanup` (server-level flag): the LLM output is returned
 /// verbatim — invisible Unicode is neither removed nor replaced, and the
-/// cleanup stats report zeros (review Tests-M2: the flag had no pipeline
-/// coverage; only the cleanup-ON path was tested).
+/// cleanup stats report zeros (the flag had no pipeline coverage before;
+/// only the cleanup-ON path was tested).
 #[actix_web::test]
 async fn test_translate_disable_cleanup_returns_raw_llm_output() {
     let mut args = test_args();
@@ -124,8 +124,8 @@ async fn test_translate_disable_cleanup_returns_raw_llm_output() {
 
 /// Multipart `enable_cleanup_reporting` (the stringly-typed form field
 /// the frontend sends) flows through `str_to_bool` into the response
-/// `reports` key — "true" includes the stats, "false" omits them
-/// (review Tests-m2: the multipart bool fields had no coverage).
+/// `reports` key — "true" includes the stats, "false" omits them (the
+/// multipart bool fields had no coverage before).
 #[actix_web::test]
 async fn test_translate_multipart_enable_cleanup_reporting() {
     let provider_manager = Arc::new(ProviderManager::from_provider(
@@ -185,7 +185,6 @@ async fn test_translate_multipart_enable_cleanup_reporting() {
 async fn test_chunked_translation() {
     let mut args = test_args();
     args.chunk_size = 50; // small limit to force chunking
-    args.max_parallel = 2;
     let provider = CallCountProvider::new();
     let call_count = provider.call_count.clone();
     let provider_manager = Arc::new(ProviderManager::from_provider(
@@ -235,7 +234,6 @@ async fn test_chunked_translation() {
 async fn test_chunked_translation_auto_detect() {
     let mut args = test_args();
     args.chunk_size = 30;
-    args.max_parallel = 2;
     let provider = CallCountProvider::new();
     let call_count = provider.call_count.clone();
     let provider_manager = Arc::new(ProviderManager::from_provider(
@@ -272,7 +270,6 @@ async fn test_chunked_translation_auto_detect() {
 async fn test_chunked_translation_paragraphs() {
     let mut args = test_args();
     args.chunk_size = 40;
-    args.max_parallel = 2;
     let provider = CallCountProvider::new();
     let call_count = provider.call_count.clone();
     let provider_manager = Arc::new(ProviderManager::from_provider(
@@ -377,8 +374,8 @@ async fn test_translate_inst_trans_wire_fields_e2e() {
         user.contains("3. 【注意】正式语气"),
         "soft line 1 missing: {user}"
     );
-    // Upstream canonical shape (review H2): when constraints are present
-    // the scaffold is sent ALONE — its subject line is the instruction;
+    // Upstream canonical shape: when constraints are present the
+    // scaffold is sent ALONE — its subject line is the instruction;
     // the generic line is never stacked on top of it.
     assert!(
         user.starts_with("请将以下英语小说翻译成中文，并且严格遵循所有约束要求。"),
@@ -440,9 +437,9 @@ async fn test_translate_inst_trans_wire_fields_e2e() {
 /// `--chunk-size` must be rejected with 400 before any backend call. The
 /// check must measure the assembled prompt (scaffold + text), not just
 /// the raw text: the en → zh scaffold overhead is ~71 characters with one
-/// hard constraint (review H2: the scaffold is sent alone), so a raw text
-/// that fits comfortably in 256 characters can still push the assembled
-/// prompt over the limit.
+/// hard constraint (the scaffold is sent alone), so a raw text that fits
+/// comfortably in 256 characters can still push the assembled prompt
+/// over the limit.
 #[actix_web::test]
 async fn test_translate_inst_trans_prompt_exceeds_chunk_size() {
     let mut args = test_args();
@@ -1065,10 +1062,10 @@ async fn test_translate_empty_response_rejected_in_default_mode() {
     );
 }
 
-/// map_translation_error must return generic client-facing messages: the
-/// anyhow chain (and BackendError variant payloads) can carry the backend
-/// URL, the backend's model list, or other server-side details that belong
-/// in the server log, not the API response.
+/// map_translation_error must return generic client-facing messages:
+/// BackendError variant payloads can carry the backend URL, the backend's
+/// model list, or other server-side details that belong in the server log,
+/// not the API response.
 #[actix_web::test]
 async fn test_translate_error_responses_are_sanitized() {
     // Backend 401 → 403, generic message (no backend status pass-through
@@ -1111,11 +1108,17 @@ async fn test_translate_error_responses_are_sanitized() {
         "backend URL leaked: {body}"
     );
 
-    // Unknown anyhow error: generic message, no chain details.
+    // `BackendError::Other` (empty response, malformed JSON): the backend
+    // answered but the answer is unusable — a permanent wire failure, so
+    // a 502 with a generic message (distinct from the transient-outage
+    // 503 of `Retryable`), no payload details.
     let (status, body) = post_translate_with(Arc::new(UnknownErrorProvider), test_args()).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["error"], "Translation backend error");
+    assert_eq!(
+        v["error"],
+        "Backend returned an unusable response; please try again"
+    );
     assert!(!body.contains("10.1.2.3"), "backend URL leaked: {body}");
 }
 
@@ -1246,9 +1249,9 @@ async fn test_translate_auto_inst_trans_e2e() {
     let captured = provider.last_prompt.lock().unwrap().clone().unwrap();
     assert!(captured.system.is_none());
     assert_eq!(captured.temperature, Some(0.0));
-    // Upstream canonical shape (review H2): with constraints the scaffold
-    // is sent alone — its subject line carries the detected language's
-    // zh name (英语), and the generic instruction line is absent.
+    // Upstream canonical shape: with constraints the scaffold is sent
+    // alone — its subject line carries the detected language's zh name
+    // (英语), and the generic instruction line is absent.
     assert!(
         captured
             .user
@@ -1400,6 +1403,43 @@ async fn test_translate_default_same_language_short_circuit() {
     assert!(
         provider.last_prompt.lock().unwrap().is_none(),
         "backend must not be called for same-language default-syntax requests"
+    );
+}
+
+/// Same-language identity request with CONTENT-FREE (punctuation-only)
+/// input must echo the input verbatim, not 502: the identity path makes
+/// NO backend call, so the degenerate-MODEL-output guard ("Backend
+/// response contained no translatable content") must not fire on user
+/// input — reporting user input as an upstream failure was a false 502
+/// (empirically verified: `{"q":"!!!","source":"en","target":"en"}`
+/// previously returned 502).
+#[actix_web::test]
+async fn test_translate_identity_content_free_input_echoes_not_502() {
+    let provider = Arc::new(CapturingProvider::new());
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        provider.clone(),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":"!!!","source":"en","target":"en"}"#)
+        .to_request();
+    let resp: serde_json::Value = actix_test::call_and_read_body_json(&app, req).await;
+    assert_eq!(
+        resp["translatedText"], "!!!",
+        "identity path echoes the input verbatim"
+    );
+    assert!(
+        provider.last_prompt.lock().unwrap().is_none(),
+        "identity path must not call the backend"
     );
 }
 
@@ -1665,8 +1705,8 @@ async fn test_translate_unsupported_source_rejected_400() {
 }
 
 /// The rejection mirrors of the q/source/target wire tests: each required
-/// field missing → 400 with the specific message (review Tests-M1: the
-/// wire tests had pinned only the happy paths).
+/// field missing → 400 with the specific message (the wire tests had
+/// pinned only the happy paths before).
 #[actix_web::test]
 async fn test_translate_missing_required_fields_rejected_400() {
     let provider_manager = Arc::new(ProviderManager::from_provider(
@@ -1694,10 +1734,16 @@ async fn test_translate_missing_required_fields_rejected_400() {
             r#"{"q":"Hello","source":"en"}"#,
             "Invalid request: missing target parameter",
         ),
-        // A blank q is missing q as far as validation is concerned.
+        // A blank q (scalar) is not "missing" — it was sent, it's just
+        // blank: the message says so.
         (
             r#"{"q":"   ","source":"en","target":"es"}"#,
-            "Invalid request: missing q parameter",
+            "Invalid request: q parameter is empty",
+        ),
+        // A batch with a blank item names the actual problem.
+        (
+            r#"{"q":["Hello",""],"source":"en","target":"es"}"#,
+            "Invalid request: q contains 1 blank item(s)",
         ),
     ];
     for (payload, expected_error) in cases {
@@ -1838,20 +1884,25 @@ async fn test_translate_performance_reporting_branch() {
     assert_eq!(perf["backend_timings"][0]["prompt_n"], 7);
 }
 
-/// `--max-parallel` bounds concurrent chunk translation: with 5 chunks
-/// and max-parallel=2 the provider must never see more than 2 in-flight
-/// calls (and must actually reach 2, i.e. the semaphore is not
-/// accidentally serializing).
+/// The process-wide backend-call budget bounds concurrent chunk
+/// translation: with 5 chunks and a budget of 2 (ProviderConfig::
+/// max_parallel feeds the manager's semaphore — NOT `args.max_parallel`,
+/// which no longer reaches the pipeline) the provider must never see
+/// more than 2 in-flight calls (and must actually reach 2, i.e. the
+/// semaphore is not accidentally serializing).
 #[actix_web::test]
 async fn test_translate_max_parallel_limits_chunk_concurrency() {
     let mut args = test_args();
     args.chunk_size = 100; // unit tests bypass clap's >= 256 validation
-    args.max_parallel = 2;
 
     let provider = Arc::new(ConcurrencyProvider::new(20));
+    // Make the budget EXPLICIT: it comes from ProviderConfig (the
+    // manager's process-wide semaphore), not from args — Default's
+    // max_parallel=2 would make this test pass for the wrong reason.
     let provider_manager = Arc::new(ProviderManager::from_provider(
         provider.clone(),
         ProviderConfig {
+            max_parallel: 2,
             max_attempts: 1,
             base_delay_ms: 1,
             ..Default::default()
@@ -1937,21 +1988,78 @@ async fn test_translate_auto_source_with_llm_detect() {
     );
 }
 
-/// Batch texts must be translated in parallel (bounded by
-/// `--max-parallel`), not serially: pre-fix, the execution loop issued
-/// the texts as N sequential backend round-trips (2N with `--llm-detect`
-/// + `source=auto`). Four 150ms texts at max-parallel=2 must complete in
-/// ~2 rounds (~300ms), not 4 rounds (~600ms), with at most 2 in-flight
-/// backend calls at any moment.
+/// Regression: `--request-deadline` must cover the LLM-detection phase,
+/// not just the translation pipeline (the documented "detection + all
+/// chunks, all retries"). SlowDetectProvider sleeps ~1200ms on
+/// detection prompts and answers instantly on translation prompts: with
+/// `llm_detect` on and a 1s deadline, the detection phase ALONE exceeds
+/// the deadline → 504, even though the translation itself would finish
+/// instantly. Under the old semantics (the deadline wrapped only the
+/// translation join) this exact request returned 200 after ~1.2s — so
+/// the assertion deterministically pins the fix without wall-clock
+/// tolerance games.
+#[actix_web::test]
+async fn test_translate_request_deadline_covers_llm_detection() {
+    let mut args = test_args();
+    args.llm_detect = true;
+    args.request_deadline = 1; // expire before the ~1.2s detection sleep
+
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(SlowDetectProvider),
+        ProviderConfig {
+            max_attempts: 1, // fail fast: no backoff sleeps
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":"Hello world","source":"auto","target":"zh"}"#)
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        504,
+        "the detection phase alone exceeds the 1s deadline"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Request timed out after 1s"),
+        "unexpected error: {body:?}"
+    );
+}
+
+/// Batch texts must be translated in parallel (bounded by the
+/// process-wide `--max-parallel` backend-call budget), not serially:
+/// pre-fix, the execution loop issued the texts as N sequential backend
+/// round-trips (2N with `--llm-detect` + `source=auto`). Four 150ms
+/// texts at a budget of 2 must complete in ~2 rounds (~300ms), not 4
+/// rounds (~600ms), with at most 2 in-flight backend calls at any
+/// moment.
 #[actix_web::test]
 async fn test_translate_batch_texts_run_in_parallel_bounded() {
-    let mut args = test_args();
-    args.max_parallel = 2;
+    let args = test_args();
 
     let provider = Arc::new(ConcurrencyProvider::new(150));
+    // Make the budget EXPLICIT: it comes from ProviderConfig (the
+    // manager's process-wide semaphore), not from args — Default's
+    // max_parallel=2 would make this test pass for the wrong reason.
     let provider_manager = Arc::new(ProviderManager::from_provider(
         provider.clone(),
         ProviderConfig {
+            max_parallel: 2,
             max_attempts: 1,
             base_delay_ms: 1,
             ..Default::default()
@@ -2121,7 +2229,7 @@ async fn test_translate_chunk_count_cap_rejects_400() {
     );
 }
 
-/// Regression (review Bugs F1): same-language requests expressed with
+/// Regression: same-language requests expressed with
 /// alias code pairs (`zh-Hans` → `zh-Hans`, `zh-Hant` → `zh-Hant`,
 /// `pt-BR` → `pt-BR`, and mixed base/alias `zh` → `zh-Hans`) must hit the
 /// same-language identity short-circuit. The handler resolves BOTH sides
@@ -2168,7 +2276,7 @@ async fn test_translate_same_language_alias_pairs_short_circuit() {
     }
 }
 
-/// Regression (review Bugs F3 + H1): when one batch text fails, no NEW
+/// Regression: when one batch text fails, no NEW
 /// backend call may be dispatched for the remaining texts. With
 /// `max_parallel = 1` the pipeline is serial and deterministic: text
 /// #2's call yields an empty response (pipeline 502), texts #3/#4 must
@@ -2180,14 +2288,17 @@ async fn test_translate_same_language_alias_pairs_short_circuit() {
 /// against the empty `from_provider` host cannot mask the flag's absence.
 #[actix_web::test]
 async fn test_translate_batch_stop_flag_prevents_remaining_calls() {
-    let mut args = test_args();
-    args.max_parallel = 1;
+    let args = test_args();
 
     // Call #2 answers with an empty body → pipeline rejects it with 502.
     let provider = Arc::new(NthCallEmptyProvider::new(2));
+    // Budget of 1 → the pipeline is serial and deterministic, as the doc
+    // comment promises. The budget is process-wide: it comes from
+    // ProviderConfig (the manager's semaphore), not from args.
     let provider_manager = Arc::new(ProviderManager::from_provider(
         provider.clone(),
         ProviderConfig {
+            max_parallel: 1,
             max_attempts: 1,
             base_delay_ms: 1,
             ..Default::default()
@@ -2248,14 +2359,17 @@ async fn test_translate_batch_stop_flag_prevents_remaining_calls() {
 async fn test_translate_chunked_stop_flag_prevents_remaining_calls() {
     let mut args = test_args();
     args.chunk_size = 50;
-    args.max_parallel = 1;
 
     // Call #2 answers with an empty body → pipeline rejects it with 502
     // → PipelineError::Failed → the chunk's map_err sets the stop flag.
     let provider = Arc::new(NthCallEmptyProvider::new(2));
+    // Budget of 1 → the pipeline is serial and deterministic, as the doc
+    // comment promises. The budget is process-wide: it comes from
+    // ProviderConfig (the manager's semaphore), not from args.
     let provider_manager = Arc::new(ProviderManager::from_provider(
         provider.clone(),
         ProviderConfig {
+            max_parallel: 1,
             max_attempts: 1,
             base_delay_ms: 1,
             ..Default::default()
@@ -2294,7 +2408,7 @@ async fn test_translate_chunked_stop_flag_prevents_remaining_calls() {
     );
 }
 
-/// Regression (review Bugs F4): a response consisting solely of the
+/// Regression: a response consisting solely of the
 /// punctuation mark the source ends in survives improve_formatting
 /// (trailing-punctuation mirroring keeps it), so without a content check
 /// it would be returned as a "translation". It must be rejected like an
@@ -2323,8 +2437,7 @@ async fn test_translate_punctuation_echo_rejected() {
     assert_eq!(resp.status(), 502);
     let body: serde_json::Value = actix_test::read_body_json(resp).await;
     // The reply WAS received (a lone "。" survived formatting), so the
-    // message must not claim the backend returned nothing (review
-    // Bugs-L3).
+    // message must not claim the backend returned nothing.
     assert_eq!(
         body["error"],
         "Backend response contained no translatable content; please try again"

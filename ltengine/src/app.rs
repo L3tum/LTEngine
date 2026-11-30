@@ -6,7 +6,7 @@ use actix_web::{App, HttpServer};
 
 use crate::backend::{ProviderConfig, ProviderManager};
 use crate::banner::print_banner;
-use crate::cli::{Args, BenchmarkMode};
+use crate::cli::Args;
 
 /// Create and initialize the provider manager from CLI args.
 pub async fn create_provider_manager(args: &Args) -> Arc<ProviderManager> {
@@ -19,6 +19,8 @@ pub async fn create_provider_manager(args: &Args) -> Arc<ProviderManager> {
         max_attempts: args.retry_attempts,
         base_delay_ms: args.retry_delay,
         recheck_interval_secs: args.model_recheck_interval,
+        max_parallel: args.max_parallel,
+        timeout_secs: args.backend_timeout,
     };
     let provider_manager = Arc::new(ProviderManager::new(
         &args.backend_host,
@@ -36,17 +38,6 @@ pub async fn create_provider_manager(args: &Args) -> Arc<ProviderManager> {
     }
 
     provider_manager
-}
-
-/// Run benchmark and return immediately (exits process).
-#[allow(dead_code)]
-#[cfg(feature = "benchmark")]
-pub async fn run_benchmark(
-    args: &Args,
-    mode: &BenchmarkMode,
-    provider_manager: &Arc<ProviderManager>,
-) {
-    crate::benchmark::run_benchmark(args, mode, provider_manager).await;
 }
 
 /// Start the HTTP server with all routes registered.
@@ -92,12 +83,25 @@ pub async fn run_server(
         "Provider will retry {} times with base delay {}ms for transient errors",
         retry_attempts, retry_delay
     );
+    println!(
+        "Backend-call budget: {} in-flight LLM call(s) process-wide (--max-parallel), backend call timeout {}s (--backend-timeout){}",
+        args.max_parallel,
+        args.backend_timeout,
+        if args.request_deadline > 0 {
+            format!(
+                ", per-request deadline {}s (--request-deadline)",
+                args.request_deadline
+            )
+        } else {
+            String::new()
+        }
+    );
 
     // Run server with graceful shutdown on SIGINT/SIGTERM
     tokio::select! {
         _ = server => {},
         _ = tokio::signal::ctrl_c() => {
-            eprintln!("Shutting down...");
+            tracing::info!("Shutting down");
             provider_manager_for_shutdown.shutdown();
         }
     }

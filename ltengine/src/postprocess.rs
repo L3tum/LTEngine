@@ -27,7 +27,7 @@ pub enum StrippedResponse<'a> {
 /// `Unchanged` is the whole input, `Stripped` is a substring of it.
 /// [`StrippedResponse::Truncated`] is the failure case (no payload).
 ///
-/// Documented trade-off (Bugs review): only the EXACT literal tags are
+/// Documented trade-off: only the EXACT literal tags are
 /// recognized. A model-emitted opening-tag variant (uppercase, or a space
 /// after `<`) without the exact literal closing tag passes through
 /// unstripped — the closing tag is the reliable anchor, and tolerating
@@ -157,7 +157,7 @@ pub fn improve_formatting(q: &str, translation: &str) -> String {
     // Case mirroring considers alphabetic characters only: whitespace (and
     // digits/punctuation) is neither case, so a plain `all(is_lowercase)`
     // would fail on any source containing a space. Streaming fold — no
-    // per-character `Vec` allocation (Perf review).
+    // per-character `Vec` allocation.
     let (has_alpha, all_lower, all_upper) = q.chars().fold(
         (false, true, true),
         |(has_alpha, all_lower, all_upper), c| {

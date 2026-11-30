@@ -1,3 +1,9 @@
+//! Prompt assembly for the translation backend.
+//!
+//! [`PromptBuilder`] renders the system/user prompt pair (including the
+//! Index-Translate instruction scaffold) and [`TranslationSyntax`] carries
+//! the per-syntax behavior every request layer consults.
+
 use clap::ValueEnum;
 
 /// Prompt format ("translation syntax") used when talking to the backend.

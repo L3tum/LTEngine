@@ -2,8 +2,20 @@
 //!
 //! Replaces `actix-web-static-files` to avoid duplicate dependencies
 //! (`derive_more` 0.99 vs 2.x, `static-files` 0.2 vs 0.3).
+//!
+//! Cache policy (see [`cache_control_for`]): **project-edited files**
+//! (`index.html`, `static/app.js`, `static/inst-trans.js`,
+//! `static/css/main.css`, `static/prism-config.js`) are served
+//! `no-cache` — revalidated on every load so a server upgrade is picked
+//! up without a cache purge. **Vendor assets** (third-party files this
+//! project does not edit: minified JS libraries, fonts, vendored CSS) are
+//! served `public, max-age=31536000, immutable` because they never change
+//! under a given binary. When you edit or add a project-edited file,
+//! extend the `no-cache` arm of `cache_control_for` (and the matching
+//! list in `tests/frontend.rs`).
 
 use actix_web::{HttpRequest, HttpResponse, Result as ActixResult};
+use bytes::Bytes;
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
@@ -65,12 +77,35 @@ fn get_mime_type(path: &str) -> &'static str {
     "application/octet-stream"
 }
 
+/// Cache policy for served frontend assets:
+///
+/// * **Project-edited files are `no-cache`** — revalidated on every load
+///   so a server upgrade is picked up without a cache purge. This is the
+///   list of files under `resources/` that this project edits; **extend
+///   it whenever you edit (or add) one of them.**
+/// * **Vendor assets are `public, max-age=31536000, immutable`** —
+///   third-party, version-stable files this project does not edit
+///   (minified JS libraries, fonts, vendored CSS). They never change
+///   under a given binary, so browsers may cache them forever.
+fn cache_control_for(path: &str) -> &'static str {
+    match path {
+        "index.html"
+        | "static/app.js"
+        | "static/inst-trans.js"
+        | "static/css/main.css"
+        | "static/prism-config.js" => "no-cache",
+        _ => "public, max-age=31536000, immutable",
+    }
+}
+
 /// Handle any request not matched by API routes: serves the embedded frontend.
 ///
 /// For `/` or directory-like paths (ending in `/`), serves `index.html`.
 /// For other paths, looks up the file directly in the embedded resources.
 /// Returns 404 if the file is not found.
-/// Every response carries the [`CSP_HEADER`] Content-Security-Policy.
+/// Every response carries the [`CSP_HEADER`] Content-Security-Policy and a
+/// [`cache_control_for`] Cache-Control header (project-edited files are
+/// revalidated on every load; vendor assets are immutable).
 pub async fn serve_static(req: HttpRequest) -> ActixResult<HttpResponse> {
     let generated = generate();
     let path = req.path();
@@ -79,10 +114,15 @@ pub async fn serve_static(req: HttpRequest) -> ActixResult<HttpResponse> {
     // serve index.html.
     if path == "/" || path.is_empty() || path.ends_with('/') {
         if let Some(file) = generated.get("index.html") {
+            // `file.data` is `&'static [u8]` (embedded at build time), so
+            // the body is a zero-copy static slice — the old `.to_vec()`
+            // memcpy'd the whole asset into a fresh allocation per request.
+            let body = Bytes::from_static(file.data);
             return Ok(HttpResponse::Ok()
                 .append_header(("Content-Type", "text/html"))
                 .append_header(("Content-Security-Policy", CSP_HEADER))
-                .body(file.data.to_vec()));
+                .append_header(("Cache-Control", cache_control_for("index.html")))
+                .body(body));
         }
         // Carries the CSP header like every other response.
         return Ok(HttpResponse::NotFound()
@@ -95,10 +135,13 @@ pub async fn serve_static(req: HttpRequest) -> ActixResult<HttpResponse> {
 
     if let Some(file) = generated.get(lookup_path) {
         let mime = get_mime_type(lookup_path);
+        // Zero-copy: the embedded data is `&'static [u8]`.
+        let body = Bytes::from_static(file.data);
         return Ok(HttpResponse::Ok()
             .append_header(("Content-Type", mime))
             .append_header(("Content-Security-Policy", CSP_HEADER))
-            .body(file.data.to_vec()));
+            .append_header(("Cache-Control", cache_control_for(lookup_path)))
+            .body(body));
     }
 
     // 404 for unknown files — carries the CSP header like every other

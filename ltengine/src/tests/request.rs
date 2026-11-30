@@ -295,8 +295,20 @@ async fn test_translate_auto_batch_detected_language_shape() {
 #[actix_web::test]
 async fn test_detect_accepts_batch_q() {
     let args = Arc::new(test_args());
-    let app =
-        actix_test::init_service(App::new().app_data(web::Data::new(args)).service(detect)).await;
+    // The server always registers a provider manager as app data (the
+    // detection orchestration takes one even on the whatlang path, where
+    // it goes unused).
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(args))
+            .app_data(web::Data::new(provider_manager))
+            .service(detect),
+    )
+    .await;
 
     let req = actix_test::TestRequest::post()
         .uri("/detect")
@@ -640,7 +652,7 @@ fn test_cli_max_parallel_zero_rejected() {
 
 // ---------------------------------------------------------------------------
 // index-translate × chunking, detector fallbacks, and remaining coverage
-// gaps from the themed review (Tests M3/M4/m2-m6/m8).
+// Request-layer validation gaps.
 // ---------------------------------------------------------------------------
 
 /// The `syntax` field is honored in application/x-www-form-urlencoded
@@ -772,4 +784,156 @@ async fn test_translate_api_key_enforced() {
         .to_request();
     let resp: serde_json::Value = actix_test::call_and_read_body_json(&app, req).await;
     assert_eq!(resp["translatedText"], "TranslatedText");
+}
+
+// ---------------------------------------------------------------------------
+// Request-layer gaps from the code review: exact blank-item messages,
+// oversized-payload error mapping, and the two new CLI timeout flags.
+// ---------------------------------------------------------------------------
+
+/// `check_params` distinguishes a batch with SOME blank items from an
+/// ALL-blank batch: the former gets a count ("q contains N blank
+/// item(s)"), the latter the empty-parameter message — both 400.
+#[test]
+fn test_check_params_blank_item_messages() {
+    let args = test_args();
+
+    // One of two items blank → "q contains 1 blank item(s)".
+    let some_blank = TranslateRequest {
+        q: Some(QueryText::Batch(vec![
+            "hello".to_string(),
+            "  ".to_string(),
+        ])),
+        source: Some("en".to_string()),
+        target: Some("es".to_string()),
+        format: None,
+        tone: None,
+        syntax: None,
+        inst_trans_hard: None,
+        inst_trans_soft: None,
+        inst_trans_genre: None,
+        api_key: None,
+        alternatives: None,
+        enable_cleanup_reporting: None,
+        enable_performance_reporting: None,
+    };
+    let err = check_params(
+        &some_blank,
+        &args,
+        &[
+            ("source", &some_blank.source),
+            ("target", &some_blank.target),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 400);
+    assert_eq!(err.error, "Invalid request: q contains 1 blank item(s)");
+
+    // Every item blank → "q parameter is empty" (a batch was sent on
+    // the wire, but it carries no translatable text).
+    let all_blank = TranslateRequest {
+        q: Some(QueryText::Batch(vec![String::new(), "   ".to_string()])),
+        source: Some("en".to_string()),
+        target: Some("es".to_string()),
+        format: None,
+        tone: None,
+        syntax: None,
+        inst_trans_hard: None,
+        inst_trans_soft: None,
+        inst_trans_genre: None,
+        api_key: None,
+        alternatives: None,
+        enable_cleanup_reporting: None,
+        enable_performance_reporting: None,
+    };
+    let err = check_params(
+        &all_blank,
+        &args,
+        &[("source", &all_blank.source), ("target", &all_blank.target)],
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 400);
+    assert_eq!(err.error, "Invalid request: q parameter is empty");
+}
+
+/// A JSON body above actix-web's default `JsonConfig` limit (2 MiB — the
+/// server registers no custom `JsonConfig`, so the crate default applies)
+/// fails during payload extraction — BEFORE `check_params` — and maps
+/// through `From<actix_web::Error> for ErrorResponse` to 413 with the
+/// generic "Invalid request payload" message (actix's error detail is
+/// server-side only).
+// Gated out of MIRI: building + transmitting + parsing a ~2 MiB JSON
+// payload under the MIRI interpreter (100–1000× slower than native)
+// takes an unreasonably long time. The behavior being pinned (413 +
+// generic message on payload-limit overflow) has no native-speed
+// dependency, so the gate is about runtime cost, not flakiness.
+#[cfg(not(miri))]
+#[actix_web::test]
+async fn test_translate_oversized_json_payload_maps_to_generic_error() {
+    let args = Arc::new(test_args());
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(args))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    // Well-formed JSON whose body (~2 MiB + field overhead) exceeds
+    // actix-web's 2 MiB default JSON limit. If extraction had succeeded,
+    // `check_params` would have produced its own 400 message (the 2M-char
+    // text also blows past char_limit); the 413 + generic message proves
+    // extraction failed first.
+    let body = serde_json::json!({
+        "q": "a".repeat(2_097_160),
+        "source": "en",
+        "target": "es"
+    });
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(body.to_string())
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let err_body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(err_body["error"], "Invalid request payload");
+}
+
+/// `--request-deadline` and `--backend-timeout` parse into `Args`;
+/// `--backend-timeout 0` is accepted (it means "no per-call timeout",
+/// not a parse error — there is no clap range constraint on it).
+///
+/// `--translation-syntax` is passed explicitly to avoid the env-var read
+/// racing `test_cli_translation_syntax_parsing`'s `env::remove_var`
+/// (see `test_cli_chunk_size_below_min_rejected`).
+#[test]
+fn test_cli_request_deadline_and_backend_timeout_parsing() {
+    let args = crate::cli::Args::try_parse_from([
+        "ltengine",
+        "--request-deadline",
+        "5",
+        "--backend-timeout",
+        "30",
+        "--translation-syntax",
+        "default",
+    ])
+    .unwrap();
+    assert_eq!(args.request_deadline, 5);
+    assert_eq!(args.backend_timeout, 30);
+
+    let args = crate::cli::Args::try_parse_from([
+        "ltengine",
+        "--backend-timeout",
+        "0",
+        "--translation-syntax",
+        "default",
+    ])
+    .unwrap();
+    assert_eq!(args.backend_timeout, 0);
 }

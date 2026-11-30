@@ -43,7 +43,7 @@ To use a different backend or model:
 ```
 
 **Error handling:**
-- **Retry logic:** LTEngine automatically retries failed requests with exponential backoff (default: 5 attempts) for transient errors (timeouts, connection issues, HTTP 5xx). Client errors (401 auth, 404 model not found) are returned immediately with clear messages. A backend response that is empty after processing (e.g. a thinking-block-only reply) returns 502.
+- **Retry logic:** LTEngine automatically retries failed requests with exponential backoff (default: 5 attempts) for transient errors (timeouts, connection issues, HTTP 5xx server errors, HTTP 429 rate limiting, HTTP 408 request timeouts). Client errors (401 auth, 404 model not found) are returned immediately with clear messages. A backend response that is empty after processing (e.g. a thinking-block-only reply) returns 502.
 - **Model validation:** On provider initialization (lazy, triggered by first request or periodic recheck), the provider checks if the specified model is available on the backend (queries Ollama's `/api/tags` or `/v1/models`). If the model is not found, it lists available models and fails gracefully without crashing the service.
 - **API keys:** Use `--api-key` to require authentication on incoming translation requests. Use `--backend-api-key` to authenticate with the external backend (passed as Bearer token). The keys are never logged; only status codes appear in error messages.
 
@@ -269,15 +269,23 @@ All CLI options can also be configured via environment variables (with CLI argum
 | `--model-recheck-interval` | `LTE_MODEL_RECHECK_INTERVAL` | Seconds between periodic model availability rechecks (0 to disable) | `30` |
 | `--char-limit` | `LTE_CHAR_LIMIT` | Maximum total source text length, in characters (not bytes); requests exceeding this are rejected with 400 | `50000` |
 | `--chunk-size` | `LTE_CHUNK_SIZE` | Maximum size, in characters, of individual translation chunks; text longer than this is chunked; must be >= 256 (rejected at startup) | `5000` |
-| `--max-parallel` | `LTE_MAX_PARALLEL` | Maximum concurrent backend LLM calls per `/translate` request — chunks of a long text, the texts of a batch `q`, and (with `--llm-detect`) detection calls all share this bound | `2` |
+| `--max-parallel` | `LTE_MAX_PARALLEL` | Maximum concurrent backend LLM calls **process-wide**: chunks of a long text, the texts of a batch `q`, detection calls (with `--llm-detect`), and translations from *different* requests all share this single bound | `2` |
 | `--batch-limit` | `LTE_BATCH_LIMIT` | Maximum number of strings accepted in JSON `q` arrays | `50` |
 | `--translation-syntax` | `LTE_TRANSLATION_SYNTAX` | Prompt format sent to the backend: `default` or `index-translate` (bilibili Index-Translate model family) | `default` |
+| `--request-deadline` | `LTE_REQUEST_DEADLINE` | Total wall-clock budget in seconds for one `/translate` request (0 = disabled); when the deadline elapses the request fails with 504 Gateway Timeout | `0` |
+| `--backend-timeout` | `LTE_BACKEND_TIMEOUT` | Per-call timeout in seconds for backend HTTP requests (chat completions, model listing, ping); 0 disables the per-call timeout (a hung backend call can then hold its `--max-parallel` slot for an unbounded time) | `120` |
+| `--llm-detect` | `LTE_LLM_DETECT` | Use the LLM backend for language detection instead of the local Whatlang heuristic; detection round-trips share the `--max-parallel` bound | *(off)* |
+| `--disable-cleanup` | `LTE_DISABLE_CLEANUP` | Skip the post-processing cleanup step (whitespace/paragraph reformatting of backend output); the raw backend text is returned | *(off)* |
+
+> **Logging:** server-side events are emitted via `tracing` to stderr. Set `RUST_LOG` to adjust verbosity (default: `info` for ltengine events with actix worker chatter silenced; e.g. `RUST_LOG=debug` reveals per-attempt retry/backoff chatter and cleanup details).
 
 > **Note:** in `index-translate` syntax the server assembles the Chinese instruction scaffold from the raw `q` plus the `inst_trans_*` fields. For such requests, `--char-limit` and `--chunk-size` are checked against the **assembled prompt** (scaffold + text); requests that don't fit in a single chunk are rejected with 400 before any backend call.
 >
 > **Note:** batch `q` arrays are translated concurrently (bounded by `--max-parallel`), and `translatedText[i]` always corresponds to `q[i]`. If any text fails, no new backend call is issued for texts not yet started and the request fails with the first error (in input order). A single text may produce at most **2048 chunks** (backend translation calls) per request regardless of `--char-limit`; a text that would exceed this is rejected with 400 before any backend call, so a misconfigured `--char-limit` × `--chunk-size` combination cannot fan one request out into unbounded round-trips.
 >
-> **Note:** `--max-parallel` is a *per-request* bound — there is no process-wide cap on concurrent backend calls. K concurrent requests can drive up to K×max-parallel simultaneous backend round-trips; before exposing the service without `--api-key`, see the [Network exposure (threat model)](#network-exposure-threat-model) note.
+> **Note:** `--max-parallel` is a *process-wide* bound on concurrent backend calls — K concurrent requests share the same semaphore, so the backend is never driven beyond `--max-parallel` simultaneous round-trips regardless of request count.
+>
+> **Note:** when `--request-deadline` is 0 (the default), requests waiting for a process-wide budget slot can wait without bound if the backend is slow or hung: with a hung backend, one in-flight call can hold a slot up to `--backend-timeout` seconds, times `--retry-attempts` (permits are held only during in-flight calls — provider creation and backoff waits do not hold a slot). For deployments exposed without `--api-key`, set a non-zero `--request-deadline` so queued requests fail with 504 instead of waiting indefinitely.
 
 ### Environment Variables Example
 

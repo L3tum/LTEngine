@@ -2,7 +2,7 @@
 //!
 //! Uses the `bleuscore` crate for proper sentence-level BLEU with Moses-style tokenization.
 
-use crate::backend::ProviderManager;
+use crate::backend::{BackendError, ProviderManager};
 use crate::cli::{Args, BenchmarkMode};
 use crate::detection::LanguageDetector;
 use crate::languages::LANGUAGES;
@@ -96,7 +96,7 @@ pub(crate) fn benchmark_prompt(
 const DEFAULT_DATASET: &str = include_str!("../benchmark_dataset.json");
 
 /// Embedded HTML report template (shipped inside the binary).
-const HTML_TEMPLATE: &str = include_str!("benchmark_report.html");
+const HTML_TEMPLATE: &str = include_str!("benchmark_report_template.html");
 
 /// Run benchmark and produce either a text report or an HTML file.
 pub(crate) async fn run_benchmark(
@@ -112,6 +112,14 @@ pub(crate) async fn run_benchmark(
 
     let items: Vec<BenchmarkItem> =
         serde_json::from_str(&dataset).expect("Failed to parse dataset JSON");
+
+    // An empty dataset would divide by zero in the summary statistics
+    // (BLEU/exact/accuracy averages) and print a full report of NaNs —
+    // reject it up front instead.
+    if items.is_empty() {
+        println!("Benchmark dataset contains no items — nothing to score.");
+        return;
+    }
 
     let use_llm_detect = args.llm_detect;
     let mut results = Vec::new();
@@ -173,7 +181,9 @@ pub(crate) async fn run_benchmark(
                         .payload()
                         .map(str::to_string)
                         .ok_or_else(|| {
-                            anyhow::anyhow!("truncated response (unclosed thinking block)")
+                            BackendError::Other(
+                                "truncated response (unclosed thinking block)".to_string(),
+                            )
                         })
                 } else {
                     Ok(result.text)

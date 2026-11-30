@@ -194,9 +194,9 @@ async fn test_llm_detect_prompt_is_syntax_aware() {
     );
 }
 
-/// Unit tests for the LLM detection response parser (review Tests M2):
-/// score-range handling, parenthesized language names, and internal-code
-/// vs alias-code resolution.
+/// Unit tests for the LLM detection response parser: score-range
+/// handling, parenthesized language names, and internal-code vs
+/// alias-code resolution.
 #[test]
 fn test_parse_detection_response() {
     use crate::detection::parse_detection_response;
@@ -239,4 +239,34 @@ fn test_parse_detection_response() {
     // Unparseable → None.
     assert_eq!(parsed("gibberish xyzzy"), None);
     assert_eq!(parsed(""), None);
+}
+
+/// The provider manager is REQUIRED for /detect in both server modes
+/// (detect_texts takes it unconditionally — even a whatlang-only
+/// deployment registers it, because the LLM-detector path is selected
+/// at request time), so an app without it must fail with a clear 500
+/// message, not hang or panic on extraction.
+#[actix_web::test]
+async fn test_detect_without_provider_manager_returns_500() {
+    // Only the Args app data is registered — the provider-manager app
+    // data is deliberately absent.
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(Arc::new(test_args())))
+            .service(detect),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/detect")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":"This sentence is written in English."}"#)
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 500);
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(
+        body["error"],
+        "Provider manager not available; cannot detect languages"
+    );
 }

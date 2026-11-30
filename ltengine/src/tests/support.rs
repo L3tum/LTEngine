@@ -16,13 +16,13 @@ pub struct MockProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for MockProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "TranslatedText".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -44,7 +44,7 @@ impl RetryMockProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for RetryMockProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let mut count = self.call_count.lock().unwrap();
         let current = *count;
         *count += 1;
@@ -52,7 +52,10 @@ impl TranslateProvider for RetryMockProvider {
 
         if current < self.fail_count {
             // Simulate a transient retryable error (connection timeout, etc.)
-            Err(BackendError::Retryable(format!("Simulated timeout (call {})", current)).into())
+            Err(BackendError::Retryable(format!(
+                "Simulated timeout (call {})",
+                current
+            )))
         } else {
             Ok(TranslationResult {
                 text: "Finally worked".to_string(),
@@ -60,7 +63,48 @@ impl TranslateProvider for RetryMockProvider {
             })
         }
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that fails the first `fail_count` calls with
+/// `BackendError::Http(500)` — the regression shape that survived to
+/// production: a backend mid-restart returns 5xx, which the retry loop
+/// must treat as transient (pre-fix, Http(500) was classified permanent:
+/// one attempt + provider drop + full recreate on the next request).
+pub struct Http500ThenOkProvider {
+    pub call_count: Arc<Mutex<u32>>,
+    pub fail_count: u32,
+}
+
+impl Http500ThenOkProvider {
+    pub fn new(fail_count: u32) -> Self {
+        Http500ThenOkProvider {
+            call_count: Arc::new(Mutex::new(0)),
+            fail_count,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for Http500ThenOkProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        let mut count = self.call_count.lock().unwrap();
+        let current = *count;
+        *count += 1;
+        drop(count);
+
+        if current < self.fail_count {
+            Err(BackendError::Http(500))
+        } else {
+            Ok(TranslationResult {
+                text: "Recovered".to_string(),
+                backend_timings: None,
+            })
+        }
+    }
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -80,11 +124,11 @@ pub struct PermanentErrorProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for PermanentErrorProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
-        Err(BackendError::Http(401).into())
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        Err(BackendError::Http(401))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
-        Err(BackendError::Http(401).into())
+    async fn ping(&self) -> Result<(), BackendError> {
+        Err(BackendError::Http(401))
     }
 }
 
@@ -105,6 +149,8 @@ pub fn test_args() -> Args {
         retry_attempts: 1,
         retry_delay: 1,
         model_recheck_interval: 0,
+        request_deadline: 0,
+        backend_timeout: 120,
         llm_detect: false,
         benchmark: None,
         dataset: None,
@@ -118,14 +164,14 @@ pub struct PollutedProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for PollutedProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         // Returns "Hello\u{200B}wo\u{00AD}rld" (zero-width space + soft hyphen)
         Ok(TranslationResult {
             text: "Hello\u{200B}wo\u{00AD}rld".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -145,7 +191,7 @@ impl CallCountProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for CallCountProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let mut count = self.call_count.lock().unwrap();
         *count += 1;
         Ok(TranslationResult {
@@ -153,7 +199,7 @@ impl TranslateProvider for CallCountProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -177,7 +223,7 @@ impl CapturingProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for CapturingProvider {
-    async fn translate(&self, prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         self.prompt_history.lock().unwrap().push(prompt.clone());
         *self.last_prompt.lock().unwrap() = Some(prompt.clone());
         Ok(TranslationResult {
@@ -185,7 +231,7 @@ impl TranslateProvider for CapturingProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -196,7 +242,7 @@ pub struct ThinkingBlockProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for ThinkingBlockProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let open = "\u{3c}think\u{3e}";
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
@@ -204,7 +250,7 @@ impl TranslateProvider for ThinkingBlockProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -214,7 +260,7 @@ pub struct ThinkingOnlyProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for ThinkingOnlyProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let open = "\u{3c}think\u{3e}";
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
@@ -222,7 +268,7 @@ impl TranslateProvider for ThinkingOnlyProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -233,13 +279,13 @@ pub struct EmptyResponseProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for EmptyResponseProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "   ".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -252,14 +298,13 @@ pub struct ModelNotFoundLeakProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for ModelNotFoundLeakProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Err(BackendError::ModelNotFound(
             "Model 'gemma3-4b' not available on http://192.168.77.42:11434. Available models: [\"llama3\", \"mistral\"]"
                 .to_string(),
-        )
-        .into())
+        ))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -270,28 +315,29 @@ pub struct RetryableLeakProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for RetryableLeakProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Err(BackendError::Retryable(
             "connection refused (os error 111) to http://192.168.77.42:11434/v1/chat/completions"
                 .to_string(),
-        )
-        .into())
+        ))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
 
-/// A provider whose translate() fails with a bare anyhow error carrying a
+/// A provider whose translate() fails with `BackendError::Other` carrying a
 /// server-only URL (the catch-all branch of map_translation_error).
 pub struct UnknownErrorProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for UnknownErrorProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
-        Err(anyhow::anyhow!("backend http://10.1.2.3:9999 exploded"))
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        Err(BackendError::Other(
+            "backend http://10.1.2.3:9999 exploded".to_string(),
+        ))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -302,15 +348,15 @@ pub struct PingFailProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for PingFailProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "x".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
-        Err(anyhow::anyhow!(
-            "Backend at http://192.168.77.42:11434 is not reachable"
+    async fn ping(&self) -> Result<(), BackendError> {
+        Err(BackendError::Retryable(
+            "Backend at http://192.168.77.42:11434 is not reachable".to_string(),
         ))
     }
 }
@@ -323,13 +369,13 @@ pub struct PunctuationOnlyProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for PunctuationOnlyProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "。".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -373,10 +419,10 @@ pub struct Http404Provider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for Http404Provider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
-        Err(BackendError::Http(404).into())
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        Err(BackendError::Http(404))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -387,7 +433,7 @@ pub struct ThinkingDetectProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for ThinkingDetectProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let open = "\u{3c}think\u{3e}";
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
@@ -395,7 +441,7 @@ impl TranslateProvider for ThinkingDetectProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -407,14 +453,14 @@ pub struct TruncatedThinkingProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for TruncatedThinkingProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let open = "\u{3c}think\u{3e}";
         Ok(TranslationResult {
             text: format!("{open}I should translate this as 你好，世界 because…"),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -438,7 +484,7 @@ impl ThinkingCapturingProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for ThinkingCapturingProvider {
-    async fn translate(&self, prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         self.prompt_history.lock().unwrap().push(prompt.clone());
         *self.last_prompt.lock().unwrap() = Some(prompt.clone());
         let open = "\u{3c}think\u{3e}";
@@ -448,7 +494,7 @@ impl TranslateProvider for ThinkingCapturingProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -459,13 +505,13 @@ pub struct UnparseableDetectProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for UnparseableDetectProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "I genuinely cannot determine the language of this text".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -475,12 +521,14 @@ pub struct FailingDetectProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for FailingDetectProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
-        // Http(500) is not a Retryable error, so ProviderManager returns
-        // it immediately without retrying.
-        Err(BackendError::Http(500).into())
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        // Http(500) is retryable (the 5xx-retry contract); with
+        // max_attempts = 1 (see post_translate_with) the retry loop is
+        // exhausted on the first attempt, so the detection call still
+        // fails immediately and LlmDetector falls back to whatlang.
+        Err(BackendError::Http(500))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -493,7 +541,7 @@ pub struct TimingsProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for TimingsProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let timings: crate::backend::BackendTimings = serde_json::from_value(serde_json::json!({
             "predicted_ms": 12.5,
             "prompt_n": 7
@@ -504,7 +552,7 @@ impl TranslateProvider for TimingsProvider {
             backend_timings: Some(timings),
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -517,13 +565,13 @@ pub struct InvisibleOnlyProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for InvisibleOnlyProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "\u{200B}\u{200C}\u{FEFF}".to_string(),
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -536,7 +584,7 @@ pub struct PromptEchoProvider;
 
 #[async_trait::async_trait]
 impl TranslateProvider for PromptEchoProvider {
-    async fn translate(&self, prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let rest = prompt
             .user
             .split("English: ")
@@ -552,7 +600,7 @@ impl TranslateProvider for PromptEchoProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -577,7 +625,7 @@ impl ConcurrencyProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for ConcurrencyProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let now = self
             .current
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -592,7 +640,7 @@ impl TranslateProvider for ConcurrencyProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -615,12 +663,14 @@ impl AlwaysRetryableProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for AlwaysRetryableProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         self.call_count
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err(BackendError::Retryable("simulated network failure".to_string()).into())
+        Err(BackendError::Retryable(
+            "simulated network failure".to_string(),
+        ))
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -645,7 +695,7 @@ impl DetectThenTranslateProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for DetectThenTranslateProvider {
-    async fn translate(&self, prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let is_detect_prompt = prompt.user.starts_with("Detect the language")
             || prompt.user.starts_with("检测以下文本的语言");
         if is_detect_prompt {
@@ -660,7 +710,44 @@ impl TranslateProvider for DetectThenTranslateProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that is SLOW on language-detection prompts (~1200ms
+/// sleep before answering) and instant on translation prompts. Pins that
+/// `--request-deadline` covers the LLM-detection phase, not just the
+/// translation pipeline: with `llm_detect` on and a 1s deadline, the
+/// detection phase ALONE exceeds the deadline → 504, even though the
+/// translation itself would finish instantly. Under the old semantics
+/// (deadline wrapping only the translation join) this request returned
+/// 200 after ~1.2s — so the test deterministically distinguishes the
+/// two semantics without wall-clock tolerance games.
+pub struct SlowDetectProvider;
+
+#[async_trait::async_trait]
+impl TranslateProvider for SlowDetectProvider {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        // Detection prompts start with "Detect the language" (default
+        // syntax) or "检测以下文本的语言" (index-translate syntax) — see
+        // PromptBuilder::build_detect_prompt; translation prompts say
+        // "Translate ...".
+        let is_detect_prompt = prompt.user.starts_with("Detect the language")
+            || prompt.user.starts_with("检测以下文本的语言");
+        if is_detect_prompt {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            return Ok(TranslationResult {
+                text: "English 95".to_string(),
+                backend_timings: None,
+            });
+        }
+        Ok(TranslationResult {
+            text: "翻译结果".to_string(),
+            backend_timings: None,
+        })
+    }
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }
@@ -692,7 +779,7 @@ impl NthCallEmptyProvider {
 
 #[async_trait::async_trait]
 impl TranslateProvider for NthCallEmptyProvider {
-    async fn translate(&self, _prompt: &Prompt) -> anyhow::Result<TranslationResult> {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         let n = self
             .call_count
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -707,7 +794,7 @@ impl TranslateProvider for NthCallEmptyProvider {
             backend_timings: None,
         })
     }
-    async fn ping(&self) -> anyhow::Result<()> {
+    async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }
 }

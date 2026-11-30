@@ -33,7 +33,9 @@ smoke:
 	sh smoke/run.sh $(SMOKE_PORT)
 
 # MIRI — detects undefined behavior (slow, needs nightly toolchain + miri component)
-# All tests use mocks — no real network calls needed, so isolation is safe
+# All tests use mocks. The wire-layer tests (tests/backend_http.rs) bind
+# loopback sockets, which MIRI does not support — they are excluded via
+# cfg(not(miri)) in src/tests/mod.rs.
 miri:
 	cargo +nightly miri test
 

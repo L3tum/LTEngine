@@ -31,6 +31,23 @@ use crate::cli::Args;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    // Structured logging: level controlled by RUST_LOG (default: info for
+    // ltengine's own events — server lifecycle is visible by default,
+    // retry/backoff chatter is debug; actix_server::worker is held at warn
+    // so the 32× "shutting down idle worker" lines don't bury our own).
+    // Must run before the provider manager is created so the initial
+    // backend-probing logs go through tracing. Writes to stderr (the
+    // previous eprintln! behavior) so stdout stays clean for program
+    // output (banner, benchmark reports).
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("info,actix_server::worker=warn")
+            }),
+        )
+        .init();
+
     let args = Arc::new(Args::parse());
 
     let provider_manager = create_provider_manager(&args).await;
