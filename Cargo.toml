@@ -3,10 +3,3 @@ resolver = "2"
 members = [
     "ltengine",
 ]
-
-[workspace.lints.rust]
-missing_docs = { level = "warn" }
-missing_debug_implementations = { level = "warn" }
-
-[workspace.lints.clippy]
-pedantic = { level = "warn" }

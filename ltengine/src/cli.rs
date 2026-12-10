@@ -5,13 +5,36 @@ use clap::{Parser, ValueEnum};
 use crate::prompt::TranslationSyntax;
 
 /// Output format for benchmark results.
-#[derive(Parser, Debug, Clone, Default, ValueEnum)]
+#[derive(Debug, Clone, Default, ValueEnum)]
 pub enum BenchmarkMode {
     /// Print benchmark results as plain text (default)
     #[default]
     Text,
     /// Generate a self-contained HTML report with charts and expandable details
     Html,
+}
+
+/// Reject an empty or whitespace-only `--backend-host` at PARSE time
+/// (clap applies the parser to `LTE_BACKEND_HOST` values the same way
+/// it applies it to the flag): an empty host would build the base URL
+/// `"http://"`, so every request would instant-fail transport and burn
+/// the full retry chain (~15 s at defaults: instant transport
+/// failures + 1+2+4+8 s backoff) before a misleading 503 "Backend
+/// temporarily unavailable" — a startup config error is the right
+/// failure mode for this operator misconfiguration (same house
+/// pattern as the `char_limit`/`batch_limit` `range(1..)` floors).
+/// Surrounding whitespace is trimmed before the value is returned, so a
+/// padded value (" localhost:11434 ") does not survive into URL
+/// construction as `http:// localhost:11434/...`.
+fn non_empty_backend_host(host: &str) -> Result<String, String> {
+    if host.trim().is_empty() {
+        Err(format!(
+            "backend host must not be empty or whitespace-only \
+             (e.g. 'localhost:11434' or 'http://ollama:11434'); got {host:?}"
+        ))
+    } else {
+        Ok(host.trim().to_string())
+    }
 }
 
 /// CLI arguments for LTEngine.
@@ -26,8 +49,20 @@ pub struct Args {
     #[arg(short, long, env = "LTE_PORT", default_value_t = 5050)]
     pub port: u16,
 
-    /// Maximum total length of all source text, in characters (not bytes); requests exceeding this are rejected (env var: LTE_CHAR_LIMIT)
-    #[arg(long, env = "LTE_CHAR_LIMIT", default_value_t = 50000)]
+    /// Maximum total length of all source text, in characters (not
+    /// bytes); requests exceeding this are rejected (must be >= 1)
+    /// (env var: LTE_CHAR_LIMIT)
+    ///
+    /// The floor exists because `--char-limit 0` is a footgun, not a
+    /// setting: with a limit of 0 every non-empty `/translate` request
+    /// is rejected with 400 — the service comes up healthy but can
+    /// never translate anything, silently.
+    #[arg(
+        long,
+        env = "LTE_CHAR_LIMIT",
+        default_value_t = 50000,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+    )]
     pub char_limit: usize,
 
     /// Maximum size of individual translation chunks, in characters
@@ -48,16 +83,31 @@ pub struct Args {
     pub chunk_size: usize,
 
     /// Maximum number of concurrent backend LLM calls **process-wide** (one shared semaphore): chunks of a long text, the texts of a batch `q`, and (with `--llm-detect`) detection calls from ALL requests acquire a permit from this bound (must be >= 1) (env var: LTE_MAX_PARALLEL)
+    ///
+    /// The default is `crate::backend::DEFAULT_MAX_PARALLEL` — the
+    /// single source of truth shared with `ProviderConfig::default()`
+    /// (parity pinned by the drift-guard test
+    /// `test_cli_default_values_match_provider_config_default`).
     #[arg(
         long,
         env = "LTE_MAX_PARALLEL",
-        default_value_t = 2,
+        default_value_t = crate::backend::DEFAULT_MAX_PARALLEL,
         value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
     )]
     pub max_parallel: usize,
 
-    /// Maximum number of strings accepted in JSON q arrays (env var: LTE_BATCH_LIMIT)
-    #[arg(long, env = "LTE_BATCH_LIMIT", default_value_t = 50)]
+    /// Maximum number of strings accepted in JSON q arrays (must be >= 1) (env var: LTE_BATCH_LIMIT)
+    ///
+    /// The floor exists because `--batch-limit 0` is a footgun, not a
+    /// setting: with a limit of 0 every batch `q` request (any array
+    /// of one or more strings) is rejected with 400 — the service
+    /// comes up healthy but can never accept a batch, silently.
+    #[arg(
+        long,
+        env = "LTE_BATCH_LIMIT",
+        default_value_t = 50,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+    )]
     pub batch_limit: usize,
 
     /// Model to use (passed to the backend provider) (env var: LTE_MODEL)
@@ -65,7 +115,16 @@ pub struct Args {
     pub model: String,
 
     /// Backend host (e.g., "localhost:11434" for Ollama, or full URL like "http://ollama:11434") (env var: LTE_BACKEND_HOST)
-    #[arg(long, env = "LTE_BACKEND_HOST", default_value = "localhost:11434")]
+    ///
+    /// An empty or whitespace-only value is rejected at startup with a
+    /// configuration error (surrounding whitespace is trimmed) — see
+    /// `non_empty_backend_host`.
+    #[arg(
+        long,
+        env = "LTE_BACKEND_HOST",
+        default_value = "localhost:11434",
+        value_parser = non_empty_backend_host
+    )]
     pub backend_host: String,
 
     /// Set an API key (optional, for authenticating translation requests to the API) (env var: LTE_API_KEY)
@@ -80,16 +139,44 @@ pub struct Args {
     )]
     pub backend_api_key: String,
 
-    /// Maximum number of retry attempts for provider creation and translation requests (env var: LTE_RETRY_ATTEMPTS)
-    #[arg(long, env = "LTE_RETRY_ATTEMPTS", default_value_t = 5)]
+    /// Maximum number of retry attempts for provider creation and
+    /// translation requests (env var: LTE_RETRY_ATTEMPTS).
+    ///
+    /// Bounded to 1..=20: with exponential backoff (base `--retry-delay`,
+    /// each individual wait clamped at 60 s) attempts past ~20 buy
+    /// almost no recovery — a backend still down after 20 attempts
+    /// needs operator action, not more backoff — and an unbounded value
+    /// is a footgun for the backoff exponent (`2^(attempt-1)` overflows
+    /// a 64-bit integer at attempt 64).
+    ///
+    /// The default is `crate::backend::DEFAULT_MAX_ATTEMPTS` — the
+    /// single source of truth shared with `ProviderConfig::default()`
+    /// (parity pinned by the drift-guard test
+    /// `test_cli_default_values_match_provider_config_default`).
+    #[arg(
+        long,
+        env = "LTE_RETRY_ATTEMPTS",
+        default_value_t = crate::backend::DEFAULT_MAX_ATTEMPTS,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..=20)
+    )]
     pub retry_attempts: usize,
 
     /// Base delay in milliseconds for exponential backoff (1000ms → 1s, 2s, 4s...) (env var: LTE_RETRY_DELAY)
-    #[arg(long, env = "LTE_RETRY_DELAY", default_value_t = 1000)]
+    ///
+    /// The default is `crate::backend::DEFAULT_BASE_DELAY_MS` — the
+    /// single source of truth shared with `ProviderConfig::default()`
+    /// (parity pinned by the drift-guard test
+    /// `test_cli_default_values_match_provider_config_default`).
+    #[arg(long, env = "LTE_RETRY_DELAY", default_value_t = crate::backend::DEFAULT_BASE_DELAY_MS)]
     pub retry_delay: u64,
 
     /// Interval in seconds for periodic model availability rechecks (0 to disable) (env var: LTE_MODEL_RECHECK_INTERVAL)
-    #[arg(long, env = "LTE_MODEL_RECHECK_INTERVAL", default_value_t = 30)]
+    ///
+    /// The default is `crate::backend::DEFAULT_RECHECK_INTERVAL_SECS`
+    /// — the single source of truth shared with
+    /// `ProviderConfig::default()` (parity pinned by the drift-guard
+    /// test `test_cli_default_values_match_provider_config_default`).
+    #[arg(long, env = "LTE_MODEL_RECHECK_INTERVAL", default_value_t = crate::backend::DEFAULT_RECHECK_INTERVAL_SECS)]
     pub model_recheck_interval: u64,
 
     /// Per-request deadline in seconds for the whole translation request
@@ -105,7 +192,12 @@ pub struct Args {
     /// full response). Bounds a hung backend so one call cannot hold a
     /// slot in the backend-call budget forever; 0 disables the per-call
     /// timeout entirely (env var: LTE_BACKEND_TIMEOUT)
-    #[arg(long, env = "LTE_BACKEND_TIMEOUT", default_value_t = 120)]
+    ///
+    /// The default is `crate::backend::DEFAULT_TIMEOUT_SECS` — the
+    /// single source of truth shared with `ProviderConfig::default()`
+    /// (parity pinned by the drift-guard test
+    /// `test_cli_default_values_match_provider_config_default`).
+    #[arg(long, env = "LTE_BACKEND_TIMEOUT", default_value_t = crate::backend::DEFAULT_TIMEOUT_SECS)]
     pub backend_timeout: u64,
 
     /// Enable language detection via LLM (env var: LTE_LLM_DETECT)

@@ -7,7 +7,7 @@
 // forbids inline scripts (Architecture review: it used to be mixed into
 // inst-trans.js, which forced a three-way script-order dependency in
 // index.html).
-if (typeof window !== "undefined") {
+if (typeof window !== 'undefined') {
     window.Prism = window.Prism || {};
     window.Prism.manual = true;
 }

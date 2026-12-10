@@ -17,3 +17,6 @@ target/
 #.idea/
 # Node (smoke test dependency) — commit package-lock.json, never node_modules
 smoke/node_modules/
+
+# Benchmark report written to CWD by benchmark Html mode / its tests (transient)
+benchmark_report.html

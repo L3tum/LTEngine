@@ -4,6 +4,8 @@
 //! Index-Translate instruction scaffold) and [`TranslationSyntax`] carries
 //! the per-syntax behavior every request layer consults.
 
+use std::borrow::Cow;
+
 use clap::ValueEnum;
 
 /// Prompt format ("translation syntax") used when talking to the backend.
@@ -151,8 +153,10 @@ pub struct PromptBuilder {
 pub struct Prompt {
     /// System message content; `None` omits the system message from the
     /// request entirely (the index-translate syntax sends no system
-    /// message).
-    pub system: Option<String>,
+    /// message). `Cow` so the static base prompt can be BORROWED instead
+    /// of re-allocated on every `PromptBuilder::build` call (the tone
+    /// arm is the only system-prompt allocation).
+    pub system: Option<Cow<'static, str>>,
     /// User message content.
     pub user: String,
     /// Sampling temperature to send to the backend; `None` omits the field
@@ -183,11 +187,16 @@ impl PromptBuilder {
         }
     }
 
+    /// Set the tone instruction ("formal", "informal", or "neutral";
+    /// `None` leaves the system prompt unmodified). The index-translate
+    /// syntax ignores tone.
     pub fn set_tone(&mut self, tone: Option<&str>) -> &mut PromptBuilder {
         self.tone = tone.map(|s| s.to_string());
         self
     }
 
+    /// Set the output format ("text" or "html"; html additionally
+    /// instructs the model to preserve HTML tags/elements).
     pub fn set_format(&mut self, format: &str) -> &mut PromptBuilder {
         self.format = format.to_string();
         self
@@ -242,7 +251,7 @@ impl PromptBuilder {
             "You are an expert linguist, specializing in translation. You are able to capture the nuances of the languages you translate. You pay attention to masculine/feminine/plural and proper use of articles and grammar. You always provide natural sounding translations that fully preserve the meaning of the original text. You never provide explanations for your work. You always answer with the translated text and nothing else."
         };
 
-        // ponytail: hardcoded tone instructions; a lookup map if more tones needed
+        // Hardcoded tone instructions; a lookup map if more tones needed
         let tone_instruction = match self.tone.as_deref() {
             Some("formal") => "Translate in a formal, professional style.",
             Some("informal") => "Translate in a casual, colloquial style.",
@@ -251,14 +260,19 @@ impl PromptBuilder {
         };
 
         // Without a tone instruction the system prompt is the base text
-        // verbatim (no trailing space from an empty concatenation).
+        // verbatim (no trailing space from an empty concatenation) — and
+        // borrowed from the `'static` base instead of re-allocated on
+        // every build (the tone arm is the only system-prompt allocation).
         let system = if tone_instruction.is_empty() {
-            base_system.to_string()
+            Cow::Borrowed(base_system)
         } else {
-            format!("{} {}", base_system, tone_instruction)
+            Cow::Owned(format!("{} {}", base_system, tone_instruction))
         };
 
-        let user = (if self.source_language == "auto" {
+        // `format!` already returns an owned `String`: the historical
+        // trailing `.to_string()` here CLONED the whole assembled prompt
+        // on every call (per chunk on the hot path) for no reason.
+        let user = if self.source_language == "auto" {
             format!(
                 "Translate the text below to {}.\n\nText: {}\n\n{}:\n",
                 self.target_language, q, self.target_language
@@ -272,8 +286,7 @@ impl PromptBuilder {
                 q,
                 self.target_language
             )
-        })
-        .to_string();
+        };
 
         Prompt {
             system: Some(system),
@@ -425,9 +438,9 @@ impl PromptBuilder {
             )
         } else {
             (
-                Some(
-                    "You are a language detector. Output ONLY the detected language name or code and a confidence score from 0 to 100. Do not provide explanations, reasoning, or any other text.".to_string(),
-                ),
+                Some(Cow::Borrowed(
+                    "You are a language detector. Output ONLY the detected language name or code and a confidence score from 0 to 100. Do not provide explanations, reasoning, or any other text.",
+                )),
                 format!(
                     "Detect the language of the following text. Respond with the language name or code (e.g. English, French, de, en) followed by a confidence score from 0 to 100. Use this format: <language> <score>\n\nText: {}",
                     text

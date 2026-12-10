@@ -2,7 +2,8 @@
 # Browser-level smoke test (see smoke/frontend.smoke.js):
 #   1. builds a debug binary,
 #   2. starts it on a local port with a dead backend (the binary binds
-#      after its initial retry backoff, ~15 s),
+#      immediately regardless of the backend; provider initialization
+#      runs in the background),
 #   3. waits for /health,
 #   4. runs the jsdom click-through against it,
 #   5. kills the server and propagates the smoke exit code.
@@ -20,11 +21,14 @@ cd "$(dirname "$0")/.." || exit 1
 cargo build --quiet || exit 1
 
 # 2. Start the server with a dead backend host (immediate connection
-#    refused); the binary retries with backoff, then binds anyway.
-#    --retry-attempts 1: the smoke never succeeds against the dead backend,
-#    so retrying (default 5 attempts, exponential backoff ≈ 15 s of delay
-#    before the binary binds) only slows the smoke down — one attempt
-#    makes the server bind almost immediately.
+#    refused). The HTTP server binds immediately — provider
+#    initialization runs in the background, so a dead backend no longer
+#    delays the bind at all.
+#    --retry-attempts 1: the smoke never succeeds against the dead
+#    backend, so the background initialization only ever fails; one
+#    attempt keeps it from burning through the default 5-attempt
+#    exponential-backoff probe chain for no reason (it no longer delays
+#    the bind itself).
 #    --host 127.0.0.1: the smoke server is loopback-only (no API key is
 #    configured, so it must not be reachable from other hosts on a shared
 #    dev machine / CI runner while the smoke runs).

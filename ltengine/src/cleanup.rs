@@ -17,6 +17,9 @@
 //!
 //! ## Characters replaced
 //! - Soft hyphen (U+00AD) → normal hyphen (U+002D)
+/// Result of [`cleanup_output`]: the cleaned string plus the counts of
+/// characters removed and replaced.
+#[derive(Debug)]
 pub struct CleanupResult {
     /// Cleaned output string
     pub cleaned: String,
@@ -26,6 +29,10 @@ pub struct CleanupResult {
     pub replaced: usize,
 }
 
+/// Remove invisible Unicode from LLM output (zero-width characters,
+/// bidirectional marks, directional overrides, C0 controls except
+/// newline/tab), replacing soft hyphens with normal hyphens. The exact
+/// character sets are listed in the module docs.
 pub fn cleanup_output(input: &str) -> CleanupResult {
     let mut removed_count = 0;
     let mut replaced_count = 0;

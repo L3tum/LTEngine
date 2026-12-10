@@ -2,14 +2,25 @@
 //! domain modules (no tests of its own).
 
 use crate::backend::{
-    BackendError, ProviderConfig, ProviderManager, TranslateProvider, TranslationResult,
+    BackendError, ProviderConfig, ProviderFactory, ProviderManager, TranslateProvider,
+    TranslationResult,
 };
 use crate::cli::Args;
+use crate::config::ServerConfig;
 use crate::prompt::{Prompt, TranslationSyntax};
 use crate::translate::translate;
 use actix_web::test as actix_test;
 use actix_web::{App, web};
 use std::sync::{Arc, Mutex};
+
+/// Serializes tests that mutate process-global environment state
+/// (Edition 2024: `std::env::set_var`/`remove_var` are unsafe). All
+/// tests in this binary run as parallel threads sharing one process
+/// environment, so two env-mutating tests must never interleave a
+/// writer's `set_var` inside another test's `remove_var →
+/// Args::try_parse_from` window. Hold this lock across the FULL
+/// mutate → parse → assert → cleanup window of the test.
+pub static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// A simple mock provider that always returns a fixed translation.
 pub struct MockProvider;
@@ -19,7 +30,6 @@ impl TranslateProvider for MockProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "TranslatedText".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -59,7 +69,6 @@ impl TranslateProvider for RetryMockProvider {
         } else {
             Ok(TranslationResult {
                 text: "Finally worked".to_string(),
-                backend_timings: None,
             })
         }
     }
@@ -100,7 +109,6 @@ impl TranslateProvider for Http500ThenOkProvider {
         } else {
             Ok(TranslationResult {
                 text: "Recovered".to_string(),
-                backend_timings: None,
             })
         }
     }
@@ -112,7 +120,7 @@ impl TranslateProvider for Http500ThenOkProvider {
 /// Build a simple default-mode prompt for tests.
 pub fn test_prompt() -> Prompt {
     Prompt {
-        system: Some("You are an expert linguist.".to_string()),
+        system: Some("You are an expert linguist.".into()),
         user: "Hello, world!".to_string(),
         temperature: None,
         syntax: TranslationSyntax::Default,
@@ -159,6 +167,14 @@ pub fn test_args() -> Args {
     }
 }
 
+/// Build the domain-layer config the HTTP handlers extract from app
+/// data (`Data<Arc<ServerConfig>>`) for endpoint tests: the same
+/// `Args` the test builds, mapped through
+/// [`ServerConfig::from_args`] exactly like production startup does.
+pub fn test_server_config(args: &Args) -> Arc<ServerConfig> {
+    Arc::new(ServerConfig::from_args(args))
+}
+
 /// A mock provider that returns text with invisible Unicode characters (zero-width space + soft hyphen).
 pub struct PollutedProvider;
 
@@ -168,7 +184,6 @@ impl TranslateProvider for PollutedProvider {
         // Returns "Hello\u{200B}wo\u{00AD}rld" (zero-width space + soft hyphen)
         Ok(TranslationResult {
             text: "Hello\u{200B}wo\u{00AD}rld".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -196,7 +211,6 @@ impl TranslateProvider for CallCountProvider {
         *count += 1;
         Ok(TranslationResult {
             text: format!("Translated chunk {}", *count),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -228,7 +242,6 @@ impl TranslateProvider for CapturingProvider {
         *self.last_prompt.lock().unwrap() = Some(prompt.clone());
         Ok(TranslationResult {
             text: "翻译结果".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -247,7 +260,6 @@ impl TranslateProvider for ThinkingBlockProvider {
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
             text: format!("\n{open}deciding how to translate\n{close}\n你好，世界\n"),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -265,7 +277,6 @@ impl TranslateProvider for ThinkingOnlyProvider {
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
             text: format!("\n{open}no translation produced\n{close}\n"),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -282,7 +293,6 @@ impl TranslateProvider for EmptyResponseProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "   ".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -351,7 +361,6 @@ impl TranslateProvider for PingFailProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "x".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -372,7 +381,6 @@ impl TranslateProvider for PunctuationOnlyProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "。".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -397,7 +405,7 @@ pub async fn post_translate_with(
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -438,7 +446,6 @@ impl TranslateProvider for ThinkingDetectProvider {
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
             text: format!("{open}the text looks English to me{close} English 95"),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -457,7 +464,6 @@ impl TranslateProvider for TruncatedThinkingProvider {
         let open = "\u{3c}think\u{3e}";
         Ok(TranslationResult {
             text: format!("{open}I should translate this as 你好，世界 because…"),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -491,7 +497,6 @@ impl TranslateProvider for ThinkingCapturingProvider {
         let close = "\u{3c}/think\u{3e}";
         Ok(TranslationResult {
             text: format!("{open}thinking about it{close}你好，世界"),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -508,7 +513,6 @@ impl TranslateProvider for UnparseableDetectProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "I genuinely cannot determine the language of this text".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -533,30 +537,6 @@ impl TranslateProvider for FailingDetectProvider {
     }
 }
 
-/// A mock provider whose response carries backend timing data
-/// (llama.cpp-style `timings` field) — exercises the
-/// `enable_performance_reporting` response branch and the serde shape of
-/// `BackendTimings` (a flattened map of arbitrary timing keys).
-pub struct TimingsProvider;
-
-#[async_trait::async_trait]
-impl TranslateProvider for TimingsProvider {
-    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
-        let timings: crate::backend::BackendTimings = serde_json::from_value(serde_json::json!({
-            "predicted_ms": 12.5,
-            "prompt_n": 7
-        }))
-        .expect("flattened timing keys must deserialize into BackendTimings");
-        Ok(TranslationResult {
-            text: "TranslatedText".to_string(),
-            backend_timings: Some(timings),
-        })
-    }
-    async fn ping(&self) -> Result<(), BackendError> {
-        Ok(())
-    }
-}
-
 /// A mock provider whose response consists solely of invisible Unicode
 /// (zero-width space + zero-width non-joiner + BOM): `cleanup_output`
 /// strips all of them, leaving nothing behind — a backend failure
@@ -568,7 +548,6 @@ impl TranslateProvider for InvisibleOnlyProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Ok(TranslationResult {
             text: "\u{200B}\u{200C}\u{FEFF}".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -597,7 +576,6 @@ impl TranslateProvider for PromptEchoProvider {
             .to_string();
         Ok(TranslationResult {
             text: format!("{rest}-echo"),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -637,7 +615,43 @@ impl TranslateProvider for ConcurrencyProvider {
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         Ok(TranslationResult {
             text: "翻译结果".to_string(),
-            backend_timings: None,
+        })
+    }
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that sleeps a fixed duration on EVERY translate()
+/// call (then succeeds) and counts every call that reached it — the
+/// shape for the budget-queue deadline test: one text holds the only
+/// `--max-parallel` slot for longer than the request deadline, so the
+/// sibling sits WAITING in the budget queue (its own backend call
+/// never dispatched) when the deadline fires. The call count is the
+/// observation point: exactly 1 proves the queued text was never sent
+/// to the backend.
+pub struct SlowCountingProvider {
+    pub delay_ms: u64,
+    pub call_count: std::sync::atomic::AtomicUsize,
+}
+
+impl SlowCountingProvider {
+    pub fn new(delay_ms: u64) -> Self {
+        SlowCountingProvider {
+            delay_ms,
+            call_count: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for SlowCountingProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        self.call_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_millis(self.delay_ms)).await;
+        Ok(TranslationResult {
+            text: "翻译结果".to_string(),
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -675,6 +689,42 @@ impl TranslateProvider for AlwaysRetryableProvider {
     }
 }
 
+/// A factory that counts its `create()` calls and always returns the same
+/// provider — for tests that must distinguish "the manager started a new
+/// creation chain" (a factory call) from "the manager called the already
+/// committed provider" (a provider call). The two counters move
+/// differently exactly when the behavior under test drains one of the two
+/// paths.
+pub struct CountingFactory {
+    pub call_count: Arc<std::sync::atomic::AtomicUsize>,
+    provider: Arc<dyn TranslateProvider>,
+}
+
+impl CountingFactory {
+    pub fn new(
+        provider: Arc<dyn TranslateProvider>,
+    ) -> (Arc<Self>, Arc<std::sync::atomic::AtomicUsize>) {
+        let factory = Arc::new(Self {
+            call_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            provider,
+        });
+        (factory.clone(), Arc::clone(&factory.call_count))
+    }
+}
+
+impl ProviderFactory for CountingFactory {
+    fn create(
+        &self,
+        _host: &str,
+        _model: &str,
+        _api_key: Option<&str>,
+    ) -> Arc<dyn TranslateProvider> {
+        self.call_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Arc::clone(&self.provider)
+    }
+}
+
 /// A mock provider that serves both the detection call and the
 /// translation call (for the `source = "auto"` + `--llm-detect` path): a
 /// prompt asking for language detection gets a "<language> <score>"
@@ -701,13 +751,11 @@ impl TranslateProvider for DetectThenTranslateProvider {
         if is_detect_prompt {
             return Ok(TranslationResult {
                 text: "English 95".to_string(),
-                backend_timings: None,
             });
         }
         *self.last_prompt.lock().unwrap() = Some(prompt.clone());
         Ok(TranslationResult {
             text: "翻译结果".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -739,12 +787,10 @@ impl TranslateProvider for SlowDetectProvider {
             tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
             return Ok(TranslationResult {
                 text: "English 95".to_string(),
-                backend_timings: None,
             });
         }
         Ok(TranslationResult {
             text: "翻译结果".to_string(),
-            backend_timings: None,
         })
     }
     async fn ping(&self) -> Result<(), BackendError> {
@@ -789,11 +835,197 @@ impl TranslateProvider for NthCallEmptyProvider {
         } else {
             "翻译结果".to_string()
         };
+        Ok(TranslationResult { text })
+    }
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A provider whose FIRST translate() call fails with a transient
+/// (retryable) backend error and every later call succeeds — the shape
+/// for the pipeline-level stop-signal test: text #1's backend call fails
+/// (setting the request's stop flag), and text #2 — which already passed
+/// the pipeline's entry-side flag check — must be skipped at the
+/// manager's permit choke point instead of paying its own retry chain
+/// against the same failing backend.
+///
+/// The first call fails only AFTER holding the permit for a short
+/// wall-clock interval (50 ms): without the delay the whole failure
+/// path (provider call → manager provider drop → pipeline flag set)
+/// completes inside a single poll, so the sibling is skipped by the
+/// pipeline's ENTRY-side check instead of the manager's permit-held
+/// choke point (see
+/// `test_batch_stop_flag_skips_sibling_at_manager_choke_point`).
+pub struct FailFirstThenOkProvider {
+    pub call_count: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for FailFirstThenOkProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        let n = self
+            .call_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if n == 1 {
+            // Hold the only budget slot (with `max_parallel = 1` in the
+            // consuming test) across a visible wall-clock interval so
+            // the sibling blocks on the budget queue and can only be
+            // drained at the manager's permit-held stop-signal re-check.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            return Err(BackendError::Retryable(
+                "simulated transient backend failure".to_string(),
+            ));
+        }
         Ok(TranslationResult {
-            text,
-            backend_timings: None,
+            text: "翻译结果".to_string(),
         })
     }
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that returns a FIXED answer regardless of the prompt
+/// (pins LLM-detector behavior against specific model answer shapes).
+pub struct FixedAnswerProvider {
+    pub answer: &'static str,
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for FixedAnswerProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        Ok(TranslationResult {
+            text: self.answer.to_string(),
+        })
+    }
+
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that answers every prompt with "English 95" and
+/// counts calls — pins that `--llm-detect` batch /detect makes one
+/// backend call per item (independent per-item detection, no batching
+/// of the detection prompts).
+pub struct CountingDetectProvider {
+    pub call_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CountingDetectProvider {
+    pub fn new() -> Self {
+        Self {
+            call_count: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for CountingDetectProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        self.call_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(TranslationResult {
+            text: "English 95".to_string(),
+        })
+    }
+
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that answers every prompt with an UNPARSEABLE LLM
+/// answer (the same garbage text as `UnparseableDetectProvider`) and
+/// counts calls — pins that a successful-but-unparseable LLM answer
+/// does NOT set the request's detection stop flag (unlike a
+/// provider-error round-trip): every sibling detection still makes its
+/// own backend call.
+pub struct CountingUnparseableDetectProvider {
+    pub call_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CountingUnparseableDetectProvider {
+    pub fn new() -> Self {
+        Self {
+            call_count: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for CountingUnparseableDetectProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        self.call_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(TranslationResult {
+            text: "I genuinely cannot determine the language of this text".to_string(),
+        })
+    }
+
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider where ONLY the language-detection path fails
+/// (detection prompts fail with a permanent backend error; everything
+/// else translates normally). Pins the /translate response signal for
+/// the case where LLM detection degraded to whatlang mid-request while
+/// the translation itself succeeded.
+pub struct DetectFailingProvider;
+
+#[async_trait::async_trait]
+impl TranslateProvider for DetectFailingProvider {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        // Detection prompts start with "Detect the language" (default
+        // syntax) or "检测以下文本的语言" (index-translate syntax) — see
+        // PromptBuilder::build_detect_prompt.
+        let is_detect_prompt = prompt.user.starts_with("Detect the language")
+            || prompt.user.starts_with("检测以下文本的语言");
+        if is_detect_prompt {
+            return Err(BackendError::Other(
+                "simulated LLM detection failure".to_string(),
+            ));
+        }
+        Ok(TranslationResult {
+            text: "翻译结果".to_string(),
+        })
+    }
+
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// A mock provider that answers detection prompts with an
+/// UNPARSEABLE-BUT-SUCCESSFUL LLM answer (`Ok` with garbage the
+/// detector cannot match) and translates normally. Pins the /translate
+/// response signal for the "LLM answer unusable" failure mode: the
+/// fallback happens INSIDE `LlmDetector` (no provider error, so the
+/// provider is not dropped) and the translation still succeeds.
+pub struct UnparseableDetectThenTranslateProvider;
+
+#[async_trait::async_trait]
+impl TranslateProvider for UnparseableDetectThenTranslateProvider {
+    async fn translate(&self, prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        // Detection prompts start with "Detect the language" (default
+        // syntax) or "检测以下文本的语言" (index-translate syntax) — see
+        // PromptBuilder::build_detect_prompt.
+        let is_detect_prompt = prompt.user.starts_with("Detect the language")
+            || prompt.user.starts_with("检测以下文本的语言");
+        let text = if is_detect_prompt {
+            // Same unparseable answer shape as UnparseableDetectProvider
+            // (no language name, no `<name> <score>` tail).
+            "I genuinely cannot determine the language of this text".to_string()
+        } else {
+            "翻译结果".to_string()
+        };
+        Ok(TranslationResult { text })
+    }
+
     async fn ping(&self) -> Result<(), BackendError> {
         Ok(())
     }

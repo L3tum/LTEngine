@@ -1,6 +1,7 @@
 //! Post-processing of translated text to improve formatting.
 
 /// Result of [`strip_thinking_block`].
+#[derive(Debug)]
 pub enum StrippedResponse<'a> {
     /// No thinking tags at all — the whole input is the payload,
     /// borrowed from the input unchanged.
@@ -172,11 +173,25 @@ pub fn improve_formatting(q: &str, translation: &str) -> String {
             }
         },
     );
-    if has_alpha && all_lower {
-        result = result.to_lowercase();
-    }
-    if has_alpha && all_upper {
-        result = result.to_uppercase();
+    // A source cannot be all-lowercase AND all-uppercase at once (it has
+    // alphabetic characters), so at most ONE transform applies. Apply it
+    // in a single pass that allocates the final String ONCE (the previous
+    // `str::to_lowercase`/`str::to_uppercase` each allocated a new full
+    // String); mapping each char through `char::to_lowercase`/
+    // `char::to_uppercase` produces byte-identical output — the `str`
+    // methods are exactly that char-wise mapping.
+    let to_lower = has_alpha && all_lower;
+    let to_upper = has_alpha && all_upper;
+    if to_lower || to_upper {
+        let mut transformed = String::with_capacity(result.len());
+        for c in result.chars() {
+            if to_lower {
+                transformed.extend(c.to_lowercase());
+            } else {
+                transformed.extend(c.to_uppercase());
+            }
+        }
+        result = transformed;
     }
 
     if let (Some(q0), Some(r0)) = (q.chars().next(), result.chars().next()) {
@@ -187,5 +202,14 @@ pub fn improve_formatting(q: &str, translation: &str) -> String {
         }
     }
 
-    result.trim().to_string()
+    // The trailing trim cannot actually change this string (it was
+    // trimmed on entry and only punctuation was added since), so the
+    // length check usually skips the final full-string copy; when it does
+    // change, allocate exactly once.
+    let trimmed = result.trim();
+    if trimmed.len() == result.len() {
+        result
+    } else {
+        trimmed.to_string()
+    }
 }

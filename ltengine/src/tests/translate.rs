@@ -21,7 +21,7 @@ async fn test_cleanup_reporting_enabled_shows_stats() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(args))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -55,7 +55,7 @@ async fn test_cleanup_reporting_disabled_no_reports() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(args))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -99,7 +99,7 @@ async fn test_translate_disable_cleanup_returns_raw_llm_output() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -134,7 +134,7 @@ async fn test_translate_multipart_enable_cleanup_reporting() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -194,7 +194,7 @@ async fn test_chunked_translation() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -243,7 +243,7 @@ async fn test_chunked_translation_auto_detect() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -279,7 +279,7 @@ async fn test_chunked_translation_paragraphs() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -322,7 +322,7 @@ async fn test_translate_inst_trans_wire_fields_e2e() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -452,7 +452,7 @@ async fn test_translate_inst_trans_prompt_exceeds_chunk_size() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -556,7 +556,7 @@ async fn test_translate_inst_trans_prompt_exceeds_char_limit() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -632,7 +632,7 @@ async fn test_translate_inst_trans_prompt_at_limit_accepted() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -679,7 +679,7 @@ async fn test_translate_inst_trans_field_longer_than_chunk_size_rejected() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -732,7 +732,7 @@ async fn test_translate_inst_trans_genre_longer_than_chunk_size_rejected() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -784,7 +784,7 @@ async fn test_translate_inst_trans_blank_field_longer_than_chunk_size_accepted()
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -830,7 +830,7 @@ async fn test_translate_inst_trans_oversized_field_wrong_syntax_reports_syntax_e
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -879,7 +879,7 @@ async fn test_translate_inst_trans_oversized_genre_without_constraints_accepted(
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -924,7 +924,7 @@ async fn test_translate_inst_trans_with_server_level_syntax_and_no_per_request_s
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -972,7 +972,7 @@ async fn test_translate_strips_thinking_block_only_in_index_mode() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1010,7 +1010,7 @@ async fn test_translate_strips_thinking_block_only_in_index_mode() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1043,7 +1043,7 @@ async fn test_translate_empty_response_rejected_in_default_mode() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1146,7 +1146,7 @@ async fn test_translate_punctuation_only_response_rejected() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1179,7 +1179,7 @@ async fn test_translate_auto_index_translate_e2e() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1220,7 +1220,7 @@ async fn test_translate_auto_inst_trans_e2e() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1295,7 +1295,7 @@ async fn test_index_translate_same_language_reaches_backend() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1337,7 +1337,7 @@ async fn test_index_translate_scaffold_shaped_q_wrapped_verbatim() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1388,7 +1388,7 @@ async fn test_translate_default_same_language_short_circuit() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1422,7 +1422,7 @@ async fn test_translate_identity_content_free_input_echoes_not_502() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1455,7 +1455,7 @@ async fn test_translate_index_translate_ignores_tone() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1497,7 +1497,7 @@ async fn test_translate_rejects_truncated_thinking_response() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1540,7 +1540,7 @@ async fn test_translate_index_translate_chunked() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(args.clone()))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1605,7 +1605,7 @@ async fn test_translate_index_translate_chunked() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(args))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1637,7 +1637,7 @@ async fn test_translate_index_translate_html_format() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1688,7 +1688,7 @@ async fn test_translate_unsupported_source_rejected_400() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1715,7 +1715,7 @@ async fn test_translate_missing_required_fields_rejected_400() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1773,7 +1773,7 @@ async fn test_translate_unsupported_target_rejected_400() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1799,7 +1799,7 @@ async fn test_translate_invalid_format_rejected_400() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1818,6 +1818,101 @@ async fn test_translate_invalid_format_rejected_400() {
     );
 }
 
+/// An unknown `tone` value is rejected with 400 (the tone counterpart
+/// of the format/syntax validation): before this check unknown values
+/// were silently ignored — the request proceeded with no tone
+/// instruction at all.
+#[actix_web::test]
+async fn test_translate_invalid_tone_rejected_400() {
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&test_args())))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":"Hello","source":"en","target":"zh","tone":"chill"}"#)
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 400);
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(
+        body["error"],
+        "Invalid tone. Supported tones: neutral, formal, informal"
+    );
+}
+
+/// Each accepted `tone` value (neutral/formal/informal) proceeds to a
+/// successful translation (200 + the mock's fixed translation),
+/// mirroring the accepted-format success-path behavior.
+#[actix_web::test]
+async fn test_translate_accepted_tone_values_succeed() {
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&test_args())))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+    for tone in ["neutral", "formal", "informal"] {
+        let payload = format!(r#"{{"q":"Hello","source":"en","target":"zh","tone":"{tone}"}}"#);
+        let req = actix_test::TestRequest::post()
+            .uri("/translate")
+            .insert_header(("Content-Type", "application/json"))
+            .set_payload(payload)
+            .to_request();
+        let resp = actix_test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 200, "tone {tone:?} should be accepted");
+        let body: serde_json::Value = actix_test::read_body_json(resp).await;
+        assert_eq!(body["translatedText"], "TranslatedText");
+    }
+}
+
+/// Tone validation is unconditional: an unknown value is rejected with
+/// 400 under `syntax=index-translate` too — the syntax ignores tone
+/// semantically (no tone slot in its prompt), but unknown values are
+/// not silently dropped, exactly how unknown format/syntax values are
+/// treated in that mode.
+#[actix_web::test]
+async fn test_translate_invalid_tone_rejected_under_index_translate() {
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&test_args())))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(
+            r#"{"q":"Hello","source":"en","target":"zh","syntax":"index-translate","tone":"chill"}"#,
+        )
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 400);
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(
+        body["error"],
+        "Invalid tone. Supported tones: neutral, formal, informal"
+    );
+}
+
 /// A request with an unsupported Content-Type must be rejected with 400
 /// before any parameter validation.
 #[actix_web::test]
@@ -1828,7 +1923,7 @@ async fn test_translate_unsupported_content_type_rejected_400() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1845,18 +1940,19 @@ async fn test_translate_unsupported_content_type_rejected_400() {
 }
 
 /// The `enable_performance_reporting` response branch: when the request
-/// sets it, the response carries `reports.performance` including the
-/// backend timings reported by the provider (`BackendTimings`
-/// serializes as a flat map of timing keys).
+/// sets it, the response carries `reports.performance` with the
+/// detection and translation phase timings.
 #[actix_web::test]
 async fn test_translate_performance_reporting_branch() {
     let provider_manager = Arc::new(ProviderManager::from_provider(
-        Arc::new(TimingsProvider),
+        Arc::new(FixedAnswerProvider {
+            answer: "TranslatedText",
+        }),
         ProviderConfig::default(),
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1878,10 +1974,75 @@ async fn test_translate_performance_reporting_branch() {
         "translate.total_ms must be present: {v}"
     );
     assert!(perf["detect"]["per_text_ms"].is_array());
-    // The provider-reported timings pass through under their keys
-    // (BackendTimings is a flattened map).
-    assert_eq!(perf["backend_timings"][0]["predicted_ms"], 12.5);
-    assert_eq!(perf["backend_timings"][0]["prompt_n"], 7);
+    // The removed `backend_timings` field must be GONE from the wire
+    // shape (the provider-reported timings plumbing was deleted).
+    assert!(perf.get("backend_timings").is_none());
+}
+
+/// The `per_text_ms` arrays are BATCH-shaped: with an N-text `q` the
+/// `translate` phase carries one `elapsed_ms` entry per text in input
+/// order (the pipeline re-joins results in input order), so a batch
+/// client can attribute the wall-clock cost to each item. (The
+/// single-text test above pins the field's existence but never the
+/// array's batch cardinality.)
+#[actix_web::test]
+async fn test_translate_performance_reporting_per_text_ms_batch_shape() {
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(FixedAnswerProvider {
+            answer: "TranslatedText",
+        }),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&test_args())))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(
+            r#"{"q":["Hello","Good morning","Goodbye"],"source":"en","target":"zh","enable_performance_reporting":true}"#,
+        )
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let v: serde_json::Value = actix_test::read_body_json(resp).await;
+
+    // One translated entry per batch item, in input order.
+    let translated = v["translatedText"]
+        .as_array()
+        .expect("batch q → array response");
+    assert_eq!(translated.len(), 3);
+
+    let perf = &v["reports"]["performance"];
+    let per_text = perf["translate"]["per_text_ms"]
+        .as_array()
+        .expect("per_text_ms array");
+    assert_eq!(
+        per_text.len(),
+        3,
+        "one per_text_ms entry per batch text, got {v}"
+    );
+    for entry in per_text {
+        assert!(
+            entry.is_u64(),
+            "each entry is a u64 millisecond count: {entry}"
+        );
+    }
+    // The total is the sum of the per-text entries.
+    let total: u64 = per_text.iter().map(|e| e.as_u64().unwrap_or(0)).sum();
+    assert_eq!(
+        perf["translate"]["total_ms"].as_u64().unwrap_or(u64::MAX),
+        total
+    );
+
+    // Explicit `source` (no auto-detection): the detect phase reports
+    // zero with an EMPTY per-text array (no detection ran per text).
+    assert_eq!(perf["detect"]["total_ms"], 0);
+    assert!(perf["detect"]["per_text_ms"].as_array().unwrap().is_empty());
 }
 
 /// The process-wide backend-call budget bounds concurrent chunk
@@ -1889,13 +2050,16 @@ async fn test_translate_performance_reporting_branch() {
 /// max_parallel feeds the manager's semaphore — NOT `args.max_parallel`,
 /// which no longer reaches the pipeline) the provider must never see
 /// more than 2 in-flight calls (and must actually reach 2, i.e. the
-/// semaphore is not accidentally serializing).
+/// semaphore is not accidentally serializing). The provider sleeps
+/// 200 ms per call so that two of the five chunk futures are near-
+/// certain to overlap in real time (a shorter delay makes the
+/// `peak >= 2` assertion wall-clock-sensitive).
 #[actix_web::test]
 async fn test_translate_max_parallel_limits_chunk_concurrency() {
     let mut args = test_args();
     args.chunk_size = 100; // unit tests bypass clap's >= 256 validation
 
-    let provider = Arc::new(ConcurrencyProvider::new(20));
+    let provider = Arc::new(ConcurrencyProvider::new(200));
     // Make the budget EXPLICIT: it comes from ProviderConfig (the
     // manager's process-wide semaphore), not from args — Default's
     // max_parallel=2 would make this test pass for the wrong reason.
@@ -1910,7 +2074,7 @@ async fn test_translate_max_parallel_limits_chunk_concurrency() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -1961,7 +2125,7 @@ async fn test_translate_auto_source_with_llm_detect() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2014,7 +2178,7 @@ async fn test_translate_request_deadline_covers_llm_detection() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2041,13 +2205,319 @@ async fn test_translate_request_deadline_covers_llm_detection() {
     );
 }
 
+/// F5: `--request-deadline` expiry during the TRANSLATION phase (the
+/// sibling test above pins the detection phase): `source` is explicit,
+/// so no detection runs; the mock's translate() sleeps ~2s against a
+/// 1s total budget. Pins the CURRENT mapping:
+/// `TranslateError::DeadlineExceeded` → 504 Gateway Timeout with the
+/// "Request timed out after {secs}s waiting on the translation backend"
+/// message (504 is the sane mapping — the gateway timed out waiting on
+/// the backend, so this test asserts it rather than "fixing" it).
+#[actix_web::test]
+async fn test_translate_request_deadline_expires_in_translation_phase() {
+    let mut args = test_args();
+    args.request_deadline = 1; // 1s total budget (the unit is seconds)
+
+    // Every translate() call sleeps ~2s — longer than the whole budget.
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(ConcurrencyProvider::new(2000)),
+        ProviderConfig {
+            max_attempts: 1, // no retry/backoff noise
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":"Hello world","source":"en","target":"zh"}"#)
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        504,
+        "an explicit-source translation that exceeds the deadline must be 504"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Request timed out after 1s"),
+        "unexpected error: {body:?}"
+    );
+}
+
+/// `--request-deadline` expiry WHILE WAITING FOR A BUDGET SLOT (the
+/// sibling tests above pin expiry during an in-flight call and during
+/// LLM detection): two batch texts against a budget of 1 slot —
+/// text #1 holds the only slot for ~2s (longer than the 1s deadline)
+/// while text #2 waits in the budget queue behind it. When the
+/// deadline fires at 1s, text #2 has NOT dispatched a backend call
+/// yet — the request fails with 504 and the exact deadline message
+/// before it does. The provider's call count (exactly 1 = text #1's
+/// call) is the proof that the queued text never reached the backend:
+/// a regression that dispatched queued texts ahead of the deadline
+/// would reach 2, and one that let a queued request outlive the
+/// deadline would answer 200 after ~2s instead of 504.
+// Gated out of MIRI: the test's entire point is real-time deadline
+// semantics against a sleeping backend (the "queued text still
+// waiting when the deadline fires" setup is a wall-clock property),
+// so the whole test is excluded under `cargo miri` (same treatment as
+// the other wall-clock assertions in this module).
+#[cfg(not(miri))]
+#[actix_web::test]
+async fn test_translate_request_deadline_expires_while_waiting_for_budget_slot() {
+    let mut args = test_args();
+    args.request_deadline = 1; // 1s total budget (the unit is seconds)
+
+    // Every translate() call sleeps ~2s — longer than the whole budget
+    // — and counts calls: text #1's call is the ONLY one that may
+    // reach the provider.
+    let provider = Arc::new(SlowCountingProvider::new(2000));
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        provider.clone(),
+        ProviderConfig {
+            max_parallel: 1, // one slot: text #2 can only wait in the queue
+            max_attempts: 1, // no retry/backoff noise
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(
+            serde_json::json!({
+                "q": ["one", "two"],
+                "source": "en",
+                "target": "zh"
+            })
+            .to_string(),
+        )
+        .to_request();
+
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        504,
+        "a request still waiting for a budget slot when the deadline fires must be 504"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(
+        body["error"].as_str().unwrap_or_default(),
+        "Request timed out after 1s waiting on the translation backend (see --request-deadline); try a smaller payload or a faster backend",
+        "the 504 must carry the exact deadline message, got: {body:?}"
+    );
+
+    // Exactly one backend call happened (text #1's): text #2 was still
+    // waiting in the budget queue when the deadline fired — it never
+    // dispatched its own call.
+    assert_eq!(
+        provider
+            .call_count
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the queued text must not have reached the backend before the deadline fired"
+    );
+}
+
+/// ML-12: /translate with `--llm-detect` + `source=auto` where the LLM
+/// answer is used — `detectedLanguage` reports `"detector":"llm"`.
+#[actix_web::test]
+async fn test_translate_llm_detect_detector_field_llm() {
+    let mut args = test_args();
+    args.llm_detect = true;
+
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(DetectThenTranslateProvider::new()),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":"Hello world","source":"auto","target":"zh"}"#)
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "LLM detection must not fail the request"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(body["detectedLanguage"]["language"], "en");
+    assert_eq!(body["detectedLanguage"]["confidence"], 95);
+    assert_eq!(body["detectedLanguage"]["detector"], "llm");
+}
+
+/// ML-12: /translate with `--llm-detect` + `source=auto` where the LLM
+/// detection answer is UNPARSEABLE (the "LLM failed" mode where the
+/// fallback happens inside the detector, the provider stays alive, and
+/// the translation still succeeds) — `detectedLanguage` reports
+/// `"detector":"llm-fallback"` with the whatlang result, and the
+/// request returns 200.
+#[actix_web::test]
+async fn test_translate_llm_detect_fallback_reports_llm_fallback() {
+    let mut args = test_args();
+    args.llm_detect = true;
+
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(UnparseableDetectThenTranslateProvider),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(
+            r#"{"q":"This sentence is written in English.","source":"auto","target":"zh"}"#,
+        )
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "an unparseable LLM detection answer must degrade to whatlang, not fail the request"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    // The whatlang result for the English source text...
+    assert_eq!(body["detectedLanguage"]["language"], "en");
+    // ...tagged as a degraded LLM-detection result.
+    assert_eq!(body["detectedLanguage"]["detector"], "llm-fallback");
+}
+
+/// Provider-level LLM-detection failure through /translate pins the
+/// CURRENT drop/recreation interaction: a permanent (non-retryable)
+/// backend error drops the provider from the slot even when it happened
+/// during a DETECTION call, so the subsequent translation sees an empty
+/// slot and triggers provider recreation — against `from_provider`'s
+/// unreachable (empty-host) factory target the recreation chain
+/// exhausts with `Retryable` and the request fails 503. (Against a live
+/// production backend the recreation would simply succeed and the
+/// request would complete; the degradation the client sees here is an
+/// artifact of the test harness's dead recreation target.)
+#[actix_web::test]
+async fn test_translate_llm_detect_provider_error_drops_provider_and_fails_503() {
+    let mut args = test_args();
+    args.llm_detect = true;
+
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(DetectFailingProvider),
+        ProviderConfig {
+            max_attempts: 2, // detection failure + short recreation chain
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(
+            r#"{"q":"This sentence is written in English.","source":"auto","target":"zh"}"#,
+        )
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        503,
+        "the provider-level detection failure must drop the provider and the translation's recreation must fail"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Backend temporarily unavailable"),
+        "the recreation exhaustion must surface as the transport-level 503 message: {body:?}"
+    );
+}
+
+/// ML-12 wire-invariance at /translate: WITHOUT `--llm-detect` the
+/// `detectedLanguage` object carries NO `detector` field at all
+/// (default-mode response shape unchanged).
+#[actix_web::test]
+async fn test_translate_default_mode_detected_language_has_no_detector_field() {
+    let args = test_args();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(
+            r#"{"q":"This sentence is written in English.","source":"auto","target":"zh"}"#,
+        )
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(body["detectedLanguage"]["language"], "en");
+    assert!(
+        body["detectedLanguage"].get("detector").is_none(),
+        "default-mode /translate response must not carry a detector field: {body:?}"
+    );
+}
+
 /// Batch texts must be translated in parallel (bounded by the
 /// process-wide `--max-parallel` backend-call budget), not serially:
 /// pre-fix, the execution loop issued the texts as N sequential backend
-/// round-trips (2N with `--llm-detect` + `source=auto`). Four 150ms
-/// texts at a budget of 2 must complete in ~2 rounds (~300ms), not 4
-/// rounds (~600ms), with at most 2 in-flight backend calls at any
-/// moment.
+/// round-trips (2N with `--llm-detect` + `source=auto`). The
+/// serial-vs-parallel discrimination is done by the peak-concurrency
+/// assertions on the provider's max-in-flight counter: `peak <= 2`
+/// proves the `--max-parallel` bound, `peak >= 2` proves the texts
+/// actually overlap (a serial regression keeps the peak at 1); the
+/// provider mock's 150 ms per-call delays are background timing only.
+/// The former wall-clock assertion (750 ms bound) was removed because
+/// the peak assertions already discriminate serial from parallel and
+/// the wall-clock bound could false-fail on loaded CI runners.
 #[actix_web::test]
 async fn test_translate_batch_texts_run_in_parallel_bounded() {
     let args = test_args();
@@ -2067,7 +2537,7 @@ async fn test_translate_batch_texts_run_in_parallel_bounded() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2086,9 +2556,7 @@ async fn test_translate_batch_texts_run_in_parallel_bounded() {
         )
         .to_request();
 
-    let start = std::time::Instant::now();
     let resp = actix_test::call_service(&app, req).await;
-    let elapsed = start.elapsed();
     assert_eq!(resp.status(), 200, "request must succeed");
     let v: serde_json::Value = actix_test::read_body_json(resp).await;
     assert_eq!(
@@ -2109,20 +2577,6 @@ async fn test_translate_batch_texts_run_in_parallel_bounded() {
         peak >= 2,
         "batch texts must run concurrently (serial-loop regression), peak was {peak}"
     );
-    // ...and the batch must not take the full serial duration
-    // (4 x 150ms = 600ms): two rounds ~= 300ms + overhead. The 750ms
-    // bound is the serial time (600ms) + a 25% margin for scheduling
-    // jitter on loaded CI runners: overlap must finish comfortably
-    // before serial time even with overhead, while a serial regression
-    // (600ms + overhead) exceeds it.
-    // (Skipped under MIRI: the interpreter's instrumentation inflates
-    // wall-clock time well beyond any real-world bound.)
-    if cfg!(not(miri)) {
-        assert!(
-            elapsed < std::time::Duration::from_millis(750),
-            "batch of 4 x 150ms texts at max-parallel=2 took {elapsed:?} — texts appear serialized"
-        );
-    }
 }
 
 /// Concurrent translation must not reorder results: `translatedText[i]`
@@ -2137,7 +2591,7 @@ async fn test_translate_batch_result_order_preserved() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(args))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2194,7 +2648,7 @@ async fn test_translate_chunk_count_cap_rejects_400() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2244,7 +2698,7 @@ async fn test_translate_same_language_alias_pairs_short_circuit() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2306,7 +2760,7 @@ async fn test_translate_batch_stop_flag_prevents_remaining_calls() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2377,7 +2831,7 @@ async fn test_translate_chunked_stop_flag_prevents_remaining_calls() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2421,7 +2875,7 @@ async fn test_translate_punctuation_echo_rejected() {
     ));
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .app_data(web::Data::new(provider_manager))
             .service(translate),
     )
@@ -2441,5 +2895,110 @@ async fn test_translate_punctuation_echo_rejected() {
     assert_eq!(
         body["error"],
         "Backend response contained no translatable content; please try again"
+    );
+}
+
+/// Manager-choke-point topology (single budget slot): text #1 holds
+/// the ONLY budget slot while its (50 ms-delayed) failing backend call
+/// runs — so text #2 passes the pipeline's entry-side stop-flag check
+/// WHILE THE FLAG IS STILL UNSET, then blocks on the budget queue
+/// behind text #1's permit. When text #1's call fails, the request's
+/// stop flag is set and the permit is released; text #2 is then
+/// drained at a MANAGER-side stop-signal choke point before any second
+/// backend call is dispatched — NO second backend call happens
+/// (call_count == 1). The assertions pin that SOME manager-side choke
+/// point caught text #2, not WHICH one fired (the post-acquisition
+/// drain, the pre-queue budget-side check, or the permit-held
+/// re-check — tokio scheduling decides which first sees the set
+/// flag). With the mock's old instant failure, text #1's whole failure
+/// path (including the flag set) completed before text #2's future was
+/// first polled, so text #2 was actually skipped by the pipeline's
+/// entry-side check, not a manager-side choke point — the delay plus
+/// the single-slot budget is what is DESIGNED to route text #2 past
+/// the entry-side check and into the manager. The request fails with
+/// text #1's REAL error (503 "Backend
+/// temporarily unavailable") — the typed `Stopped` sentinel must
+/// never surface as the user-facing message — and the provider sees
+/// exactly ONE call. Pre-fix (no stop-flag check in the manager),
+/// text #2 would have paid its own full retry chain against the same
+/// failing backend.
+#[actix_web::test]
+async fn test_batch_stop_flag_skips_sibling_at_manager_choke_point() {
+    let args = test_args();
+    let provider = Arc::new(FailFirstThenOkProvider {
+        call_count: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        provider.clone(),
+        ProviderConfig {
+            // One budget slot: text #2 blocks in the budget queue until
+            // text #1 fails and releases the permit — the topology in
+            // which a manager-side choke point is what skips text #2.
+            max_parallel: 1,
+            max_attempts: 1, // text #1 fails on its first and only attempt
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(translate),
+    )
+    .await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/translate")
+        .insert_header(("Content-Type", "application/json"))
+        .set_payload(r#"{"q":["Hello world","Second text"],"source":"en","target":"zh"}"#)
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        503,
+        "the request must fail with the FIRST text's real backend error"
+    );
+    let body: serde_json::Value = actix_test::read_body_json(resp).await;
+    assert_eq!(
+        body["error"], "Backend temporarily unavailable",
+        "the user-facing error must be text #1's real failure, not the internal Stopped sentinel"
+    );
+    assert_eq!(
+        provider
+            .call_count
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "text #2 must be skipped at the stop-flag choke point (no backend call)"
+    );
+}
+
+/// Domain→HTTP boundary for the `Stopped` sentinel:
+/// `TranslateError::Backend(BackendError::Stopped).to_error_response()`
+/// must yield the transient 503 with the HONEST client message — the
+/// internal sentinel wording ("a sibling task of this request already
+/// failed") must never reach a client, but the replacement must not
+/// claim a backend outage either: the call was never dispatched, an
+/// earlier operation in the SAME request failed. No production path
+/// can reach this arm today (the pipeline maps the sentinel to
+/// `PipelineError::Stopped` before it becomes a `TranslateError`, and
+/// the detection site consumes it inside `LlmDetector` — mapping the
+/// skip to a whatlang fallback — while benchmark sites pass `None` to
+/// `ProviderManager::translate` so the manager cannot return `Stopped`
+/// for them), so this unit test is the only thing pinning the arm's
+/// wire shape: changing the status or message here would silently
+/// change what a future call site that forgets the pre-mapping
+/// surfaces to clients.
+#[test]
+fn test_backend_error_stopped_maps_to_503_generic_message() {
+    let resp = crate::translate::TranslateError::Backend(crate::backend::BackendError::Stopped)
+        .to_error_response();
+    assert_eq!(
+        resp.status, 503,
+        "the Stopped sentinel must surface as a transient 503, not a permanent wire failure"
+    );
+    assert_eq!(
+        resp.error, "Request aborted: an earlier operation in this request failed",
+        "the sentinel must describe the request-scoped abort — not leak internal wording, and not claim a backend outage either"
     );
 }

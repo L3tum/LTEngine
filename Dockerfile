@@ -26,6 +26,9 @@ FROM scratch
 
 COPY --from=builder /ltengine /ltengine
 
+# Non-root runtime user (numeric uid/gid 65534, nobody-equivalent; valid on scratch without a /etc/passwd) — port 5050 is unprivileged and the binary writes nothing to the filesystem at runtime.
+USER 65534:65534
+
 ENV LTE_BACKEND_HOST=localhost:11434
 ENV LTE_MODEL=gemma3-4b
 

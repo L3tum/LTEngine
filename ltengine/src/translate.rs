@@ -7,21 +7,22 @@
 //! `TranslateError` — they know nothing about HTTP statuses.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
+use clap::ValueEnum;
 use futures::future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::backend::{BackendError, BackendTimings, ProviderManager};
+use crate::backend::{BackendError, ProviderManager};
 use crate::chunking::chunk_text;
-use crate::cli::Args;
+use crate::config::ServerConfig;
+use crate::deadline::{deadline_error_response, run_with_deadline};
 use crate::error_response::ErrorResponse;
 use crate::languages::{LangDetect, Language, get_language_from_code};
 use crate::postprocess::improve_formatting;
 use crate::prompt::{InstTransConstraints, Prompt, PromptBuilder, TranslationSyntax};
-use crate::request::{
-    QueryText, TranslateRequest, check_format, check_params, check_syntax, parse_payload,
-};
+use crate::request::{QueryText, TranslateRequest, check_params, parse_payload};
+use crate::response::{TranslateResponse, TranslatedText, build_response};
 
 /// Error of the translation pipeline (domain level).
 ///
@@ -79,13 +80,9 @@ impl TranslateError {
                 error: "Backend returned a truncated response (unclosed thinking block); please try again".to_string(),
                 status: 502,
             },
-            TranslateError::DeadlineExceeded(secs) => ErrorResponse {
-                error: format!(
-                    "Request timed out after {}s waiting on the translation backend (see --request-deadline); try a smaller payload or a faster backend",
-                    secs
-                ),
-                status: 504,
-            },
+            TranslateError::DeadlineExceeded(secs) => {
+                deadline_error_response(secs, "translation")
+            }
         }
     }
 }
@@ -117,6 +114,24 @@ fn map_translation_error(e: &BackendError) -> ErrorResponse {
             "Requested model is not available on the backend".to_string(),
             404,
         ),
+        // Permanent backend authentication failure (401 on model
+        // enumeration during provider creation): OUR credentials
+        // (`--backend-api-key`) are wrong — not a transient outage and
+        // not the client's request key — so report it as an auth-style
+        // 403 (like backend HTTP 401) with a message that points at the
+        // server-side knob. Without this arm the old "backend down"
+        // classification burned the whole retry chain and then reported
+        // a permanently misleading 503 "Backend temporarily
+        // unavailable".
+        BackendError::Auth(_) => (
+            "Translation backend authentication failed (check --backend-api-key)".to_string(),
+            403,
+        ),
+        // Defensive-only arm, unreachable in production (the pipeline pre-maps `Stopped` to `PipelineError::Stopped` before it becomes a `TranslateError`; LLM detection consumes the sentinel internally; benchmark sites pass `None`): kept for exhaustiveness if a future call site forgets the pre-mapping — the message reports the honest cause (an earlier operation in THIS request failed; nothing was sent to the backend) and the status stays 503 because the outcome is transient and request-scoped.
+        BackendError::Stopped => (
+            "Request aborted: an earlier operation in this request failed".to_string(),
+            503,
+        ),
         BackendError::Retryable(_) => ("Backend temporarily unavailable".to_string(), 503),
         // Catch-all (empty response, malformed JSON): the backend
         // ANSWERED, but the answer is unusable — a permanent wire
@@ -136,13 +151,28 @@ fn map_translation_error(e: &BackendError) -> ErrorResponse {
 
 /// Shared stop signal for a parallel translation pipeline.
 ///
-/// Once any task fails, no NEW backend call is dispatched: every backend
-/// call site re-checks the flag before dispatching, so work queued behind
-/// the budget permit drains without calling the backend (in-flight calls
-/// complete — aborting a mid-flight LLM round-trip would require
-/// restructuring the provider call). This bounds the wasted work of a
-/// failing request to at most `--max-parallel` in-flight calls
-/// instead of every remaining text/chunk of the request.
+/// Once any task fails, no NEW backend call is dispatched. The flag is
+/// checked in two places: (1) at each backend call site in this module
+/// (batch texts and chunks re-check it before dispatching), and (2)
+/// INSIDE `ProviderManager::translate`, at every choke point where the
+/// task would otherwise commit work the request will never use —
+/// provider acquisition (before and after the creation-guard wait, so a
+/// task parked behind a failing creation chain bails out instead of
+/// burning its own redundant chain), before budget acquisition, at the
+/// choke point where the budget permit is held (after acquiring the
+/// permit and before each backend call), and after each backoff sleep
+/// — so a task that passed the entry-side check just before the
+/// sibling failed still drains at one of those points without calling
+/// the backend (in-flight calls complete — aborting a mid-flight LLM
+/// round-trip would require restructuring the provider call). This
+/// bounds the wasted work of a failing request to at most
+/// `--max-parallel` in-flight calls instead of every remaining
+/// text/chunk of the request.
+///
+/// The backend layer takes the bare [`AtomicBool`] (via
+/// [`StopFlag::inner`]), not this wrapper: `ProviderManager` must not
+/// depend on the translation pipeline's stop-signal type — it only
+/// needs to read the flag at its choke point.
 #[derive(Debug, Clone)]
 struct StopFlag(Arc<AtomicBool>);
 
@@ -157,6 +187,14 @@ impl StopFlag {
 
     fn set(&self) {
         self.0.store(true, Ordering::Release);
+    }
+
+    /// The raw atomic, for passing to `ProviderManager::translate`
+    /// (which re-checks the stop signal at its choke points: provider
+    /// acquisition, budget acquisition, the held permit, and after
+    /// each backoff sleep).
+    fn inner(&self) -> &AtomicBool {
+        &self.0
     }
 }
 
@@ -182,20 +220,6 @@ struct ResolvedText<'a> {
     detection: Option<LangDetect>,
 }
 
-/// The translation result for one `q` item.
-struct TranslatedText {
-    /// The final translated text.
-    translated: String,
-    /// Characters removed by cleanup.
-    cleanup_removed: usize,
-    /// Characters replaced by cleanup.
-    cleanup_replaced: usize,
-    /// Backend timing information, when the backend reported it.
-    backend_timings: Option<BackendTimings>,
-    /// Wall-clock milliseconds spent translating this text.
-    elapsed_ms: u64,
-}
-
 /// Translate a single text chunk with cleanup and post-processing.
 ///
 /// Takes the fully assembled [`Prompt`] (the caller decides which prompt
@@ -204,8 +228,19 @@ struct TranslatedText {
 /// the syntax it was assembled for, so post-processing branches on
 /// `prompt.syntax` rather than a parallel parameter.
 ///
+/// `stop` is this request's shared stop signal (the raw atomic behind
+/// [`StopFlag`]); it is handed to `ProviderManager::translate`, which
+/// re-checks it at its choke points (provider acquisition — before and
+/// after the creation-guard wait — before budget acquisition, at the
+/// permit choke point, and after each backoff sleep). When the manager
+/// reports the [`BackendError::Stopped`] sentinel (a sibling already
+/// failed, so the call was NOT dispatched), this returns
+/// `PipelineError::Stopped` WITHOUT setting the flag again — the
+/// sibling that actually failed owns the flag, and the user-facing
+/// error stays that sibling's FIRST real failure.
+///
 /// Returns `(final text, cleanup characters removed, cleanup characters
-/// replaced, backend timing)`.
+/// replaced)`.
 async fn translate_one_with_cleanup(
     q: &str,
     source: &str,
@@ -213,7 +248,8 @@ async fn translate_one_with_cleanup(
     prompt: &Prompt,
     provider_manager: &ProviderManager,
     disable_cleanup: bool,
-) -> Result<(String, usize, usize, Option<BackendTimings>), TranslateError> {
+    stop: Option<&AtomicBool>,
+) -> Result<(String, usize, usize), PipelineError> {
     // If source equals target, return the original text without translating.
     // `source` and `target` are the INTERNAL codes of the resolved source
     // and target languages (the handler resolves both sides), so alias
@@ -223,14 +259,27 @@ async fn translate_one_with_cleanup(
     // rewrite (e.g. zh → zh with style constraints) and must reach the
     // backend — echoing `q` would return the Chinese instruction scaffold
     // verbatim instead of a translation.
+    //
+    // The echo is TRIM-NORMALIZED, not byte-exact: the echoed text still
+    // passes through `improve_formatting`, which trims leading/trailing
+    // whitespace (and through cleanup, which strips invisible Unicode,
+    // unless `--disable-cleanup`). Documented here to pin the behavior —
+    // arguably an improvement over echoing the input verbatim.
     let is_identity = source == target && prompt.syntax.same_language_is_identity();
-    let (translated_text, backend_timings) = if is_identity {
-        (q.to_string(), None)
+    let translated_text = if is_identity {
+        q.to_string()
     } else {
         let result = provider_manager
-            .translate(prompt)
+            .translate(prompt, stop)
             .await
-            .map_err(TranslateError::Backend)?;
+            .map_err(|e| match e {
+                // Stopped sentinel (checked at the manager's permit
+                // choke point): a sibling failed first — report the
+                // skip, do NOT set the flag again, and do NOT wrap it
+                // as our own failure.
+                BackendError::Stopped => PipelineError::Stopped,
+                e => PipelineError::Failed(TranslateError::Backend(e)),
+            })?;
         // Index-Translate models may prepend a thinking block; strip it
         // before the cleanup pipeline (index-translate mode only).
         // An opening tag without a closing tag means the response was
@@ -250,7 +299,7 @@ async fn translate_one_with_cleanup(
                 // (possibly empty) substring of the response.
                 crate::postprocess::StrippedResponse::Stripped(payload) => payload.to_string(),
                 crate::postprocess::StrippedResponse::Truncated => {
-                    return Err(TranslateError::TruncatedResponse);
+                    return Err(PipelineError::Failed(TranslateError::TruncatedResponse));
                 }
             }
         } else {
@@ -261,9 +310,9 @@ async fn translate_one_with_cleanup(
         // which for index-translate is the instruction scaffold, not a
         // translation.
         if translated_text.trim().is_empty() {
-            return Err(TranslateError::EmptyResponse);
+            return Err(PipelineError::Failed(TranslateError::EmptyResponse));
         }
-        (translated_text, result.backend_timings)
+        translated_text
     };
 
     // Apply cleanup unless disabled
@@ -286,7 +335,7 @@ async fn translate_one_with_cleanup(
     // instead of letting improve_formatting echo the source text back as
     // the "translation".
     if translated_text.trim().is_empty() {
-        return Err(TranslateError::EmptyResponse);
+        return Err(PipelineError::Failed(TranslateError::EmptyResponse));
     }
 
     // Reject punctuation-only backend responses: improve_formatting peels
@@ -306,13 +355,13 @@ async fn translate_one_with_cleanup(
     // which is exactly what the same-language short-circuit promises.
     let final_text = improve_formatting(q, &translated_text);
     if !is_identity && final_text.is_empty() {
-        return Err(TranslateError::EmptyResponse);
+        return Err(PipelineError::Failed(TranslateError::EmptyResponse));
     }
     if !is_identity && crate::postprocess::is_content_free(&final_text) {
-        return Err(TranslateError::NoTranslatableContent);
+        return Err(PipelineError::Failed(TranslateError::NoTranslatableContent));
     }
 
-    Ok((final_text, removed, replaced, backend_timings))
+    Ok((final_text, removed, replaced))
 }
 
 /// Maximum number of chunks (i.e. backend translation calls) a single text
@@ -332,7 +381,7 @@ const MAX_CHUNKS_PER_TEXT: usize = 2048;
 /// newlines.
 ///
 /// Returns `(combined translation, cleanup characters removed, cleanup
-/// characters replaced, last chunk's backend timing, elapsed millis)`.
+/// characters replaced, elapsed millis)`.
 ///
 /// `prebuilt`: an already-assembled prompt to reuse for the single-chunk
 /// translation (the instTrans path — the caller length-checked exactly
@@ -351,7 +400,7 @@ async fn translate_text(
     chunk_size: usize,
     disable_cleanup: bool,
     stop: &StopFlag,
-) -> Result<(String, usize, usize, Option<BackendTimings>, u64), PipelineError> {
+) -> Result<(String, usize, usize, u64), PipelineError> {
     let start = Instant::now();
     let chunks = chunk_text(text, chunk_size);
     if chunks.len() > MAX_CHUNKS_PER_TEXT {
@@ -397,71 +446,93 @@ async fn translate_text(
         if stop.is_set() {
             return Err(PipelineError::Stopped);
         }
-        let (translated, removed, replaced, timing) = translate_one_with_cleanup(
+        let (translated, removed, replaced) = translate_one_with_cleanup(
             text,
             source_code,
             target,
             prompt,
             provider_manager,
             disable_cleanup,
+            Some(stop.inner()),
         )
         .await
-        .map_err(|e| {
-            // Signal siblings (other batch texts / chunks of this request)
-            // the same way the chunked path does: no NEW backend calls after
-            // a failure. Validation failures (chunk-count cap, instTrans
-            // fits check) are request-specific and do NOT set the flag.
-            stop.set();
-            PipelineError::Failed(e)
+        .map_err(|e| match e {
+            // Skipped because a sibling already failed (the manager
+            // re-checked the flag at one of its choke points): report
+            // the skip WITHOUT setting the flag again — the sibling
+            // that actually failed owns the flag, and the user-facing
+            // error stays that sibling's FIRST real failure.
+            PipelineError::Stopped => PipelineError::Stopped,
+            PipelineError::Failed(e) => {
+                // Signal siblings (other batch texts / chunks of this
+                // request) the same way the chunked path does: no NEW
+                // backend calls after a failure. Validation failures
+                // (chunk-count cap, instTrans fits check) are
+                // request-specific and do NOT set the flag.
+                stop.set();
+                PipelineError::Failed(e)
+            }
         })?;
         return Ok((
             translated,
             removed,
             replaced,
-            timing,
             start.elapsed().as_millis() as u64,
         ));
     }
 
     // Chunked translation — dispatch in parallel (each call serializes
-    // through the process-wide budget inside ProviderManager::translate)
-    let pm_for_chunks = provider_manager.clone();
-    let pb_for_chunks = pb.clone();
-    let source_owned = source_code.to_string();
-    let stop_for_chunks = stop.clone();
+    // through the process-wide budget inside ProviderManager::translate).
+    //
+    // The chunk futures BORROW everything they share (join_all consumes
+    // them in this scope, so no 'static lifetime is needed — the same
+    // pattern as the clone-free fan-out in `detection::detect_texts`):
+    // `ProviderManager` and `StopFlag` sit behind shared internal state,
+    // `PromptBuilder::build` is immutable, and each future OWNS its chunk
+    // String (moved in by `chunks.into_iter()`) — so no per-chunk clone
+    // of the chunk, the builder, the source code, or the shared handles
+    // is needed.
     let futures: Vec<_> = chunks
         .into_iter()
         .map(|chunk| {
-            let pm = pm_for_chunks.clone();
-            let pb = pb_for_chunks.clone();
-            let source_clone = source_owned.clone();
-            let stop_flag = stop_for_chunks.clone();
             async move {
                 // A sibling (chunk or batch text) already failed: don't
                 // pay for this call.
-                if stop_flag.is_set() {
+                if stop.is_set() {
                     return Err(PipelineError::Stopped);
                 }
                 let prompt = pb.build(&chunk);
                 translate_one_with_cleanup(
                     &chunk,
-                    &source_clone,
+                    source_code,
                     target,
                     &prompt,
-                    &pm,
+                    provider_manager,
                     disable_cleanup,
+                    Some(stop.inner()),
                 )
                 .await
-                .map_err(|e| {
-                    // Signal siblings immediately — NOT in the post-join_all
-                    // consumer loop, which only runs after EVERY chunk future
-                    // of this text has already completed (too late to stop
-                    // chunks #3..N from dispatching real backend calls).
-                    // Any chunk failure fails the whole request anyway, so
-                    // setting the flag here can only suppress work that the
-                    // request would never report.
-                    stop_flag.set();
-                    PipelineError::Failed(e)
+                .map_err(|e| match e {
+                    // Skipped because a sibling already failed (the
+                    // manager re-checked the flag at one of its choke
+                    // points): report the skip WITHOUT setting the flag
+                    // again — the sibling that actually failed owns the
+                    // flag, and the user-facing error stays that
+                    // sibling's FIRST real failure.
+                    PipelineError::Stopped => PipelineError::Stopped,
+                    PipelineError::Failed(e) => {
+                        // Signal siblings immediately — NOT in the
+                        // post-join_all consumer loop, which only runs
+                        // after EVERY chunk future of this text has
+                        // already completed (too late to stop chunks
+                        // #3..N from dispatching real backend calls).
+                        // Any chunk failure fails the whole request
+                        // anyway, so setting the flag here can only
+                        // suppress work that the request would never
+                        // report.
+                        stop.set();
+                        PipelineError::Failed(e)
+                    }
                 })
             }
         })
@@ -469,13 +540,12 @@ async fn translate_text(
 
     let results = future::join_all(futures).await;
     let mut translated_parts = Vec::new();
-    let mut chunk_timings: Vec<Option<BackendTimings>> = Vec::new();
     let mut chunk_removed = 0usize;
     let mut chunk_replaced = 0usize;
     let mut any_stopped = false;
 
     for result in results {
-        let (translated, removed, replaced, timing) = match result {
+        let (translated, removed, replaced) = match result {
             Ok(v) => v,
             // A sibling chunk failed first; its `Failed` appears earlier
             // in input order and carries the request's error.
@@ -492,7 +562,6 @@ async fn translate_text(
             }
         };
         translated_parts.push(translated);
-        chunk_timings.push(timing);
         chunk_removed += removed;
         chunk_replaced += replaced;
     }
@@ -505,12 +574,10 @@ async fn translate_text(
     }
 
     let combined = translated_parts.join("\n");
-    let last_timing = chunk_timings.last().cloned().flatten();
     Ok((
         combined,
         chunk_removed,
         chunk_replaced,
-        last_timing,
         start.elapsed().as_millis() as u64,
     ))
 }
@@ -568,7 +635,7 @@ fn validate_inst_trans_request(
     inst_trans: &Option<InstTransConstraints>,
     syntax: TranslationSyntax,
     q: &QueryText,
-    args: &Args,
+    config: &ServerConfig,
 ) -> Result<(), TranslateError> {
     if inst_trans.is_some() && !syntax.is_index_translate() {
         return Err(TranslateError::InvalidRequest(
@@ -592,7 +659,7 @@ fn validate_inst_trans_request(
             .chain(std::iter::once(&it.genre))
             .find(|line| {
                 let len = line.chars().count();
-                len >= args.chunk_size || len >= args.char_limit
+                len >= config.chunk_size || len >= config.char_limit
             });
         if let Some(line) = overlong {
             let len = line.chars().count();
@@ -602,11 +669,83 @@ fn validate_inst_trans_request(
             // size would describe a bound the line is under.
             return Err(TranslateError::InvalidRequest(format!(
                 "inst_trans mode: a constraint line ({len} characters) is not shorter than the chunk size ({}) or the character limit ({}); it can never produce a prompt that fits. Shorten the constraint or turn off instTrans mode.",
-                args.chunk_size, args.char_limit
+                config.chunk_size, config.char_limit
             )));
         }
     }
     Ok(())
+}
+
+/// Defensive re-check of a field [`check_params`] already validated
+/// before `run_translation` ran.
+///
+/// Production cannot reach the `Err` arm — the wire gate rejects the
+/// request first (400, same message) — but the request path must not
+/// be able to PANIC on an invariant the compiler cannot see, so a
+/// `None` degrades to the SAME 400 `TranslateError::InvalidRequest`
+/// message the validation path would have produced ("Invalid
+/// request: missing {name} parameter", byte-identical to
+/// `validate_q_params`' required-scalar message) instead of an
+/// `.expect()` abort.
+fn required_field<'a, T>(field: &'a Option<T>, name: &str) -> Result<&'a T, TranslateError> {
+    field.as_ref().ok_or_else(|| {
+        TranslateError::InvalidRequest(format!("Invalid request: missing {name} parameter"))
+    })
+}
+
+/// Validate the format parameter (text or html).
+///
+/// Domain-side pipeline validation: returns
+/// [`TranslateError::InvalidRequest`] (which the `/translate` boundary
+/// maps to 400) rather than the wire [`ErrorResponse`] — the pipeline
+/// speaks the domain error end to end, exactly like [`check_tone`].
+fn check_format(format: &str) -> Result<(), TranslateError> {
+    match format {
+        "text" | "html" => Ok(()),
+        _ => Err(TranslateError::InvalidRequest(
+            "Invalid format. Supported formats: text, html".to_string(),
+        )),
+    }
+}
+
+/// Validate and parse the syntax parameter (default or index-translate).
+///
+/// The supported-values list in the error message is derived from the
+/// `TranslationSyntax` enum's wire values (built only when a request
+/// actually sends an invalid value), so it cannot drift from the enum.
+/// Domain-side pipeline validation: returns
+/// [`TranslateError::InvalidRequest`] (which the `/translate` boundary
+/// maps to 400) rather than the wire [`ErrorResponse`] — the pipeline
+/// speaks the domain error end to end, exactly like [`check_tone`].
+fn check_syntax(syntax: &str) -> Result<TranslationSyntax, TranslateError> {
+    TranslationSyntax::from_str(syntax, false).map_err(|_| {
+        let supported = TranslationSyntax::value_variants()
+            .iter()
+            .map(TranslationSyntax::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        TranslateError::InvalidRequest(format!("Invalid syntax. Supported syntaxes: {supported}"))
+    })
+}
+
+/// Validate the tone parameter (neutral, formal, or informal).
+///
+/// Validated in the same pipeline style as [`check_format`] and
+/// [`check_syntax`]: an unknown value is a client error (400), not a
+/// silently-ignored preference — before this check, prompt.rs's tone
+/// match only recognized "formal"/"informal"/"neutral" and ignored
+/// anything else, so the request would proceed with no tone
+/// instruction at all. Applied unconditionally: the index-translate
+/// syntax ignores tone semantically (no tone slot in its prompt), but
+/// an unknown value is still rejected — exactly how unknown
+/// format/syntax values are treated in that mode.
+fn check_tone(tone: &str) -> Result<(), TranslateError> {
+    match tone {
+        "neutral" | "formal" | "informal" => Ok(()),
+        _ => Err(TranslateError::InvalidRequest(
+            "Invalid tone. Supported tones: neutral, formal, informal".to_string(),
+        )),
+    }
 }
 
 /// Resolve each text's source language.
@@ -622,7 +761,7 @@ fn validate_inst_trans_request(
 async fn resolve_source_languages<'a>(
     source: &str,
     q: &'a QueryText,
-    args: &Args,
+    config: &ServerConfig,
     syntax: TranslationSyntax,
     provider_manager: &Arc<ProviderManager>,
 ) -> Result<Vec<ResolvedText<'a>>, TranslateError> {
@@ -630,7 +769,7 @@ async fn resolve_source_languages<'a>(
         // Use LLM-based detection if enabled, otherwise fall back to
         // whatlang.
         let detected_all =
-            crate::detection::detect_texts(args, syntax, provider_manager, q.as_slice()).await;
+            crate::detection::detect_texts(config, syntax, provider_manager, q.as_slice()).await;
         Ok(q.as_slice()
             .iter()
             .zip(detected_all)
@@ -678,18 +817,24 @@ async fn run_pipeline(
     target_code: &str,
     pb: &PromptBuilder,
     inst_trans: Option<InstTransConstraints>,
-    args: &Args,
+    config: &ServerConfig,
     provider_manager: &Arc<ProviderManager>,
 ) -> Result<Vec<TranslatedText>, TranslateError> {
-    let chunk_size = args.chunk_size;
-    let char_limit = args.char_limit;
-    let disable_cleanup = args.disable_cleanup;
+    let chunk_size = config.chunk_size;
+    let char_limit = config.char_limit;
+    let disable_cleanup = config.disable_cleanup;
 
     let stop = StopFlag::new();
     let text_futures: Vec<_> = resolved
         .iter()
         .map(|rt| {
-            let text = rt.text.clone();
+            // Borrow the text instead of cloning it: join_all consumes
+            // the futures in this scope, so the borrow never outlives
+            // `resolved` (the same pattern as the clone-free fan-out in
+            // `detection::detect_texts`). The clone was the one
+            // non-trivial allocation per batch text (arbitrary user
+            // text).
+            let text = rt.text;
             let source_code = rt.source.internal_code;
             let mut pb = pb.clone();
             pb.set_source_language(rt.source.name);
@@ -704,7 +849,7 @@ async fn run_pipeline(
                 // The prompt is assembled once, length-checked, and then reused for
                 // the (single-chunk) translation — no double assembly.
                 let prompt = if inst_trans.is_some() {
-                    let p = pb.build(&text);
+                    let p = pb.build(text);
                     check_inst_trans_prompt_fits(&p, chunk_size, char_limit)
                         .map_err(PipelineError::Failed)?;
                     Some(p)
@@ -713,7 +858,7 @@ async fn run_pipeline(
                 };
 
                 translate_text(
-                    &text,
+                    text,
                     source_code,
                     target_code,
                     &pb,
@@ -737,7 +882,7 @@ async fn run_pipeline(
 
     let mut out: Vec<TranslatedText> = Vec::with_capacity(results.len());
     for result in results {
-        let (translated, removed, replaced, timing, ms) = match result {
+        let (translated, removed, replaced, ms) = match result {
             Ok(v) => v,
             // A sibling text failed first; its `Failed` appears elsewhere
             // in input order and carries the request's error.
@@ -749,103 +894,10 @@ async fn run_pipeline(
             translated,
             cleanup_removed: removed,
             cleanup_replaced: replaced,
-            backend_timings: timing,
             elapsed_ms: ms,
         });
     }
     Ok(out)
-}
-
-/// Assemble the LibreTranslate-shaped JSON response body.
-///
-/// `detections` is empty iff `source` was not `"auto"` — the
-/// `detectedLanguage` field is present exactly in the auto case (and the
-/// performance report's `detect` timings come from the same data).
-fn build_response(
-    q: &QueryText,
-    results: &[TranslatedText],
-    detections: &[LangDetect],
-    body: &TranslateRequest,
-) -> serde_json::Value {
-    let translated_texts: Vec<String> = results.iter().map(|r| r.translated.clone()).collect();
-    let mut response =
-        serde_json::json!({"translatedText": q.shaped_translated_text(translated_texts)});
-
-    // For API compatibility with LibreTranslate.
-    if body.alternatives.is_some_and(|v| v > 0) {
-        response["alternatives"] = q.shaped_empty_alternatives();
-    }
-
-    if !detections.is_empty() {
-        let detected_lang_array = if q.is_batch() {
-            serde_json::Value::Array(
-                detections
-                    .iter()
-                    .map(|d| {
-                        serde_json::json!({
-                            "language": d.language.code,
-                            "confidence": d.confidence
-                        })
-                    })
-                    .collect(),
-            )
-        } else {
-            serde_json::json!({
-                "language": detections[0].language.code,
-                "confidence": detections[0].confidence
-            })
-        };
-        response["detectedLanguage"] = detected_lang_array;
-    }
-
-    // Add cleanup report if requested
-    let mut reports = serde_json::Map::new();
-    if body.enable_cleanup_reporting == Some(true) {
-        let total_cleanup_removed: usize = results.iter().map(|r| r.cleanup_removed).sum();
-        let total_cleanup_replaced: usize = results.iter().map(|r| r.cleanup_replaced).sum();
-        reports.insert(
-            "cleanup".to_string(),
-            serde_json::json!({
-                "removed": total_cleanup_removed,
-                "replaced": total_cleanup_replaced
-            }),
-        );
-    }
-
-    // Add performance report if requested
-    if body.enable_performance_reporting == Some(true) {
-        let total_detect_ms: u64 = detections.iter().map(|d| d.detect_time_ms).sum();
-        let total_translate_ms: u64 = results.iter().map(|r| r.elapsed_ms).sum();
-
-        let backend_timings_json: Vec<serde_json::Value> = results
-            .iter()
-            .map(|r| match &r.backend_timings {
-                Some(bt) => serde_json::to_value(bt).unwrap_or(serde_json::Value::Null),
-                None => serde_json::Value::Null,
-            })
-            .collect();
-
-        reports.insert(
-            "performance".to_string(),
-            serde_json::json!({
-                "detect": {
-                    "total_ms": total_detect_ms,
-                    "per_text_ms": detections.iter().map(|d| d.detect_time_ms).collect::<Vec<_>>()
-                },
-                "translate": {
-                    "total_ms": total_translate_ms,
-                    "per_text_ms": results.iter().map(|r| r.elapsed_ms).collect::<Vec<_>>()
-                },
-                "backend_timings": backend_timings_json
-            }),
-        );
-    }
-
-    if !reports.is_empty() {
-        response["reports"] = serde_json::Value::Object(reports);
-    }
-
-    response
 }
 
 /// The domain pipeline behind POST /translate: validate instTrans usage,
@@ -861,42 +913,53 @@ fn build_response(
 /// [`TranslateError::DeadlineExceeded`] (504) and the server logs the
 /// expiry.
 ///
-/// Returns the response JSON; on failure a [`TranslateError`] that carries
+/// Returns the response body; on failure a [`TranslateError`] that carries
 /// no HTTP status — the handler decides the wire error
 /// ([`TranslateError::to_error_response`]).
 async fn run_translation(
-    body: &TranslateRequest,
-    args: &Args,
+    body: TranslateRequest,
+    config: &ServerConfig,
     provider_manager: &Arc<ProviderManager>,
-) -> Result<serde_json::Value, TranslateError> {
-    let q = body.q.as_ref().expect("q was validated by check_params");
-    let source = body
-        .source
-        .as_ref()
-        .expect("source was validated by check_params");
-    let target = body
-        .target
-        .as_ref()
-        .expect("target was validated by check_params");
+) -> Result<TranslateResponse, TranslateError> {
+    // Defensive re-checks of fields `check_params` already validated
+    // (see `required_field`): unreachable in production, but the
+    // request path fails with the same 400 message the validation
+    // path would produce — never with a panic.
+    let q = required_field(&body.q, "q")?;
+    let source = required_field(&body.source, "source")?;
+    let target = required_field(&body.target, "target")?;
     let format = body.format.as_deref().unwrap_or("text");
-    check_format(format).map_err(|e| TranslateError::InvalidRequest(e.error))?;
+    check_format(format)?;
 
     // Effective syntax: per-request value if present, else the server-level setting.
-    let syntax = match body.syntax.as_deref().map(check_syntax).transpose() {
-        Ok(v) => v.unwrap_or(args.translation_syntax),
-        Err(e) => return Err(TranslateError::InvalidRequest(e.error)),
-    };
+    let syntax = body
+        .syntax
+        .as_deref()
+        .map(check_syntax)
+        .transpose()?
+        .unwrap_or(config.translation_syntax);
+
+    // Tone is validated against the accepted set at the same site (and
+    // in the same style) as format and syntax above: present and not
+    // one of the accepted values -> 400. Unconditional — see
+    // `check_tone` for why index-translate rejects unknown tones too.
+    if let Some(tone) = body.tone.as_deref() {
+        check_tone(tone)?;
+    }
 
     // --- instTrans constraint validation ---
     // Constraints are first-class request fields (not smuggled into `q`);
     // the server assembles them into the instruction scaffold (see
     // PromptBuilder::build_index_translate).
+    // Move the constraint fields OUT of the request: `run_translation`
+    // owns `body` (the handler's last consumer of it), so no
+    // Option<String> clone is paid here.
     let inst_trans = InstTransConstraints::from_wire(
-        body.inst_trans_hard.clone(),
-        body.inst_trans_soft.clone(),
-        body.inst_trans_genre.clone(),
+        body.inst_trans_hard,
+        body.inst_trans_soft,
+        body.inst_trans_genre,
     );
-    validate_inst_trans_request(&inst_trans, syntax, q, args)?;
+    validate_inst_trans_request(&inst_trans, syntax, q, config)?;
 
     let tgt_lang = get_language_from_code(target)
         .ok_or_else(|| TranslateError::InvalidRequest(format!("{target} is not supported")))?;
@@ -915,53 +978,50 @@ async fn run_translation(
     // promises. Without the outer timeout here, `--llm-detect` requests
     // could spend an unbounded amount of time in detection (one backend
     // round-trip per text, each with its own retry/backoff loops) before
-    // the pipeline's deadline even started.
-    let (resolved, results) = if args.request_deadline > 0 {
-        match tokio::time::timeout(Duration::from_secs(args.request_deadline), async {
-            let resolved =
-                resolve_source_languages(source, q, args, syntax, provider_manager).await?;
-            let results = run_pipeline(
-                &resolved,
-                tgt_lang.internal_code,
-                &pb,
-                inst_trans,
-                args,
-                provider_manager,
-            )
-            .await?;
-            Ok((resolved, results))
-        })
-        .await
-        {
-            Ok(Ok((resolved, results))) => (resolved, results),
-            Ok(Err(e)) => return Err(e),
-            Err(_elapsed) => {
-                tracing::warn!(
-                    deadline_secs = args.request_deadline,
-                    "request deadline exceeded (detection + translation)"
-                );
-                return Err(TranslateError::DeadlineExceeded(args.request_deadline));
-            }
-        }
-    } else {
-        let resolved = resolve_source_languages(source, q, args, syntax, provider_manager).await?;
+    // the pipeline's deadline even started. `run_with_deadline` applies
+    // the timeout only when `args.request_deadline > 0` (0 = disabled).
+    let (resolved, results) = match run_with_deadline(config.request_deadline, async {
+        let resolved =
+            resolve_source_languages(source, q, config, syntax, provider_manager).await?;
         let results = run_pipeline(
             &resolved,
             tgt_lang.internal_code,
             &pb,
             inst_trans,
-            args,
+            config,
             provider_manager,
         )
         .await?;
-        (resolved, results)
+        Ok((resolved, results))
+    })
+    .await
+    {
+        Ok(Ok((resolved, results))) => (resolved, results),
+        Ok(Err(e)) => return Err(e),
+        Err(_deadline_hit) => {
+            tracing::warn!(
+                deadline_secs = config.request_deadline,
+                "request deadline exceeded (detection + translation)"
+            );
+            return Err(TranslateError::DeadlineExceeded(config.request_deadline));
+        }
     };
 
     let detections: Vec<LangDetect> = resolved
         .iter()
         .filter_map(|r| r.detection.clone())
         .collect();
-    Ok(build_response(q, &results, &detections, body))
+    // `body` is partially moved (the instTrans fields went to
+    // `from_wire`), so its report-related fields — all `Copy` — are
+    // read directly.
+    Ok(build_response(
+        q,
+        results,
+        &detections,
+        body.alternatives,
+        body.enable_cleanup_reporting,
+        body.enable_performance_reporting,
+    ))
 }
 
 /// POST /translate — full translation endpoint with optional language detection,
@@ -974,18 +1034,61 @@ async fn run_translation(
 pub async fn translate(
     req: HttpRequest,
     payload: web::Payload,
-    args: web::Data<Arc<Args>>,
+    config: web::Data<Arc<ServerConfig>>,
     provider_manager: web::Data<Arc<ProviderManager>>,
 ) -> Result<HttpResponse, ErrorResponse> {
     let body = parse_payload(req, payload).await?;
     check_params(
         &body,
-        &args,
+        &config,
         &[("source", &body.source), ("target", &body.target)],
     )?;
 
-    match run_translation(&body, &args, &provider_manager).await {
+    // `body` is moved into the pipeline: it owns the parsed request, so
+    // run_translation can move the instTrans fields out instead of
+    // cloning them (the pipeline is the last consumer of the body).
+    match run_translation(body, &config, &provider_manager).await {
         Ok(response) => Ok(HttpResponse::Ok().json(response)),
         Err(domain_err) => Err(domain_err.to_error_response()),
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::{TranslateError, check_format, check_syntax};
+    use crate::prompt::TranslationSyntax;
+
+    /// `check_syntax` rejects unknown syntax values with the domain
+    /// error (400 at the wire boundary) and accepts both wire values.
+    #[test]
+    fn test_check_syntax_validation() {
+        assert_eq!(check_syntax("default").unwrap(), TranslationSyntax::Default);
+        assert_eq!(
+            check_syntax("index-translate").unwrap(),
+            TranslationSyntax::IndexTranslate
+        );
+        let err = check_syntax("bogus").unwrap_err();
+        match &err {
+            TranslateError::InvalidRequest(msg) => assert!(msg.contains("Invalid syntax")),
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
+        // The wire mapping keeps the same client-facing answer: 400.
+        assert_eq!(err.to_error_response().status, 400);
+    }
+
+    /// `check_format` accepts `text`/`html` and rejects anything else
+    /// with the exact client-facing message (400 at the wire boundary).
+    #[test]
+    fn test_check_format_validation() {
+        check_format("text").unwrap();
+        check_format("html").unwrap();
+        let err = check_format("markdown").unwrap_err();
+        match &err {
+            TranslateError::InvalidRequest(msg) => {
+                assert_eq!(msg, "Invalid format. Supported formats: text, html")
+            }
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
+        assert_eq!(err.to_error_response().status, 400);
     }
 }

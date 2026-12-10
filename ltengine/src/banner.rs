@@ -1,5 +1,7 @@
 //! ASCII art banner printed at server startup.
 
+/// Print the ASCII-art banner to stdout (the user-facing output channel;
+/// structured events go to stderr via `tracing`).
 pub fn print_banner() {
     println!(
         r#"

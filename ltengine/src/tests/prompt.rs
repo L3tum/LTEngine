@@ -1,7 +1,6 @@
 //! Prompt/scaffold assembly and translation-syntax wire semantics.
 
 use crate::prompt::{PromptBuilder, TranslationSyntax};
-use crate::request::check_syntax;
 
 use clap::CommandFactory as _;
 use clap::Parser as _;
@@ -37,7 +36,7 @@ fn test_default_prompt_tone_arm() {
         if let Some(t) = tone {
             pb.set_tone(Some(t));
         }
-        pb.build("hi").system.unwrap()
+        pb.build("hi").system.unwrap().into_owned()
     };
     assert!(base(Some("formal")).ends_with("Translate in a formal, professional style."));
     assert!(base(Some("informal")).ends_with("Translate in a casual, colloquial style."));
@@ -59,7 +58,7 @@ fn test_default_prompt_html_format_clause() {
         pb.set_source_language("English");
         pb.set_target_language("Chinese");
         pb.set_format(format);
-        pb.build("<p>hi</p>").system.unwrap()
+        pb.build("<p>hi</p>").system.unwrap().into_owned()
     };
     assert!(
         build("html").contains("You must preserve all HTML tags and elements in the translation.")
@@ -380,20 +379,6 @@ fn test_default_prompt_unchanged() {
             .is_some_and(|s| s.starts_with("You are an expert linguist"))
     );
     assert_eq!(prompt.temperature, None);
-}
-
-/// `check_syntax` rejects unknown syntax values with 400 and accepts
-/// both wire values.
-#[test]
-fn test_check_syntax_validation() {
-    assert_eq!(check_syntax("default").unwrap(), TranslationSyntax::Default);
-    assert_eq!(
-        check_syntax("index-translate").unwrap(),
-        TranslationSyntax::IndexTranslate
-    );
-    let err = check_syntax("bogus").unwrap_err();
-    assert_eq!(err.status, 400);
-    assert!(err.error.contains("Invalid syntax"));
 }
 
 /// The hand-written `as_str()` wire values must agree with the names clap

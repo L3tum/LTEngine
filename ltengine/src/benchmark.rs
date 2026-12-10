@@ -5,7 +5,6 @@
 use crate::backend::{BackendError, ProviderManager};
 use crate::cli::{Args, BenchmarkMode};
 use crate::detection::LanguageDetector;
-use crate::languages::LANGUAGES;
 use crate::prompt::{Prompt, PromptBuilder, TranslationSyntax};
 use bleuscore::{RefLenMethod, compute_score};
 use std::io::{IsTerminal, Write};
@@ -25,7 +24,7 @@ struct DetectionResult {
     correct: bool,
 }
 
-struct TranslationResult {
+struct BenchmarkTranslation {
     bleu: f64,
     exact_match: bool,
 }
@@ -36,20 +35,15 @@ struct ItemResult {
     target_lang: String,
     llm_detection: Option<DetectionResult>,
     whatlang_detection: DetectionResult,
-    translation: TranslationResult,
+    translation: BenchmarkTranslation,
     // Stored for HTML report
     source: String,
     reference: String,
     translated: String,
 }
 
-fn find_ground_truth_language(code: &str) -> Option<&str> {
-    for lang in &*LANGUAGES {
-        if lang.internal_code == code || lang.code == code || lang.name == code {
-            return Some(lang.name);
-        }
-    }
-    None
+pub(crate) fn find_ground_truth_language(code: &str) -> Option<&str> {
+    crate::languages::find_language_by_identifier(code).map(|l| l.name)
 }
 
 /// Build the translation prompt for one benchmark item.
@@ -71,12 +65,8 @@ pub(crate) fn benchmark_prompt(
     target_language: &str,
     text: &str,
 ) -> Prompt {
-    let src_lang = LANGUAGES.iter().find(|l| {
-        l.code == source_language || l.internal_code == source_language || l.name == source_language
-    });
-    let tgt_lang = LANGUAGES.iter().find(|l| {
-        l.code == target_language || l.internal_code == target_language || l.name == target_language
-    });
+    let src_lang = crate::languages::find_language_by_identifier(source_language);
+    let tgt_lang = crate::languages::find_language_by_identifier(target_language);
 
     let mut pb = PromptBuilder::new();
     if let Some(l) = src_lang {
@@ -104,14 +94,25 @@ pub(crate) async fn run_benchmark(
     benchmark_mode: &BenchmarkMode,
     provider_manager: &Arc<ProviderManager>,
 ) {
+    // User-supplied dataset I/O errors are reported to stderr and end the run cleanly — user input is not an invariant.
     let dataset = match &args.dataset {
-        Some(path) => std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("Failed to read dataset file '{}': {}", path, e)),
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(dataset) => dataset,
+            Err(e) => {
+                eprintln!("Failed to read dataset file '{}': {}", path, e);
+                return;
+            }
+        },
         None => DEFAULT_DATASET.to_string(),
     };
 
-    let items: Vec<BenchmarkItem> =
-        serde_json::from_str(&dataset).expect("Failed to parse dataset JSON");
+    let items: Vec<BenchmarkItem> = match serde_json::from_str(&dataset) {
+        Ok(items) => items,
+        Err(e) => {
+            eprintln!("Failed to parse dataset JSON: {e}");
+            return;
+        }
+    };
 
     // An empty dataset would divide by zero in the summary statistics
     // (BLEU/exact/accuracy averages) and print a full report of NaNs —
@@ -133,11 +134,15 @@ pub(crate) async fn run_benchmark(
         // LLM-based detection (if enabled) — reuses the exact same detector
         // (including think-block stripping and the whatlang fallbacks) as
         // the /translate auto-detect path, so benchmark and endpoint
-        // detection can never drift apart.
+        // detection can never drift apart. Each item's detector gets its
+        // OWN fresh stop flag: the benchmark loop is serial per-item
+        // (no siblings to coordinate with), so the flag is never raised
+        // or observed — behavior is identical to passing no signal.
         let llm_det = if use_llm_detect {
             let detector = crate::detection::LlmDetector::new(
                 provider_manager.clone(),
                 args.translation_syntax,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
             );
             let det = detector.detect(&item.source).await;
             Some(DetectionResult {
@@ -170,7 +175,11 @@ pub(crate) async fn run_benchmark(
             &item.source,
         );
         let translated = provider_manager
-            .translate(&translation_prompt)
+            // No pipeline stop signal at this site: benchmark
+            // round-trips are serial per-item (no siblings to
+            // coordinate with), so the manager's stop-signal re-checks
+            // would never fire here.
+            .translate(&translation_prompt, None)
             .await
             .and_then(|result| {
                 if args.translation_syntax.strips_thinking_block() {
@@ -244,7 +253,7 @@ pub(crate) async fn run_benchmark(
             target_lang: item.target_language.clone(),
             llm_detection: llm_det,
             whatlang_detection: whatlang_det,
-            translation: TranslationResult { bleu, exact_match },
+            translation: BenchmarkTranslation { bleu, exact_match },
             source: item.source.clone(),
             reference: item.reference.clone(),
             translated: translated.clone(),
@@ -256,16 +265,18 @@ pub(crate) async fn run_benchmark(
         println!(); // newline after the progress line
     }
 
-    // Compute summary statistics once (used for both text output and HTML report)
-    let total = results.len();
-    let bleu_avg: f64 = results.iter().map(|r| r.translation.bleu).sum::<f64>() / total as f64;
+    // Compute summary statistics once (used for both text output and HTML report).
+    // `scored` (not `total`) — this is the count of items that produced a
+    // result row; distinct from the dataset's `total` above.
+    let scored = results.len();
+    let bleu_avg: f64 = results.iter().map(|r| r.translation.bleu).sum::<f64>() / scored as f64;
     let exact_count = results.iter().filter(|r| r.translation.exact_match).count();
-    let exact_rate = exact_count as f64 / total as f64;
+    let exact_rate = exact_count as f64 / scored as f64;
     let whatlang_correct = results
         .iter()
         .filter(|r| r.whatlang_detection.correct)
         .count();
-    let whatlang_acc = whatlang_correct as f64 / total as f64;
+    let whatlang_acc = whatlang_correct as f64 / scored as f64;
     let whatlang_brier: f64 = results
         .iter()
         .map(|r| {
@@ -278,14 +289,14 @@ pub(crate) async fn run_benchmark(
             (conf - correct).powi(2)
         })
         .sum::<f64>()
-        / total as f64;
+        / scored as f64;
 
     let llm_stats = if use_llm_detect {
         let llm_correct = results
             .iter()
             .filter(|r| r.llm_detection.as_ref().is_some_and(|d| d.correct))
             .count();
-        let llm_acc = llm_correct as f64 / total as f64;
+        let llm_acc = llm_correct as f64 / scored as f64;
         let llm_brier: f64 = results
             .iter()
             .filter_map(|r| r.llm_detection.as_ref())
@@ -295,12 +306,12 @@ pub(crate) async fn run_benchmark(
                 (conf - correct).powi(2)
             })
             .sum::<f64>()
-            / total as f64;
+            / scored as f64;
         format!(
             "\nLLM Detection: accuracy = {:.1}% ({} / {}), Brier score = {:.4}",
             llm_acc * 100.0,
             llm_correct,
-            total,
+            scored,
             llm_brier,
         )
     } else {
@@ -318,11 +329,6 @@ pub(crate) async fn run_benchmark(
         "\n{:<6} {:<16} {:<16} {:<16} {:<10} {:<10} {:<12}",
         "#", "Source Lang (GT)", llm_header, "Detected (Whatlang)", "Target", "BLEU", "Exact"
     );
-
-    // Helper: pad raw text then wrap with colour, so ANSI codes don't distort column width
-    fn coloured<T: std::fmt::Display>(raw: T, code: &str) -> String {
-        format!("\x1b[{}m{}\x1b[0m", code, raw)
-    }
 
     for r in &results {
         let source_name = find_ground_truth_language(&r.source_lang).unwrap_or(&r.source_lang);
@@ -353,9 +359,9 @@ pub(crate) async fn run_benchmark(
         let bleu_val = r.translation.bleu;
         let bleu_raw = format!("{:.4}", bleu_val);
         let bleu_str = if bleu_val >= 0.8 {
-            coloured(bleu_raw, "32")
+            coloured(&bleu_raw, "32")
         } else {
-            coloured(bleu_raw, "31")
+            coloured(&bleu_raw, "31")
         };
 
         // Exact: padded raw, then colored
@@ -388,7 +394,7 @@ pub(crate) async fn run_benchmark(
         "\nWhatlang Detection: accuracy = {:.1}% ({} / {}), Brier score = {:.4}",
         whatlang_acc * 100.0,
         whatlang_correct,
-        total,
+        scored,
         whatlang_brier
     );
     println!("{}", llm_stats);
@@ -401,7 +407,7 @@ pub(crate) async fn run_benchmark(
     if matches!(benchmark_mode, BenchmarkMode::Html) {
         generate_html_report(
             &results,
-            total,
+            scored,
             use_llm_detect,
             bleu_avg,
             exact_count,
@@ -414,8 +420,82 @@ pub(crate) async fn run_benchmark(
     }
 }
 
+/// Escape the three HTML special characters (`&`, `<`, `>`) so dynamic
+/// text can be interpolated into the HTML report without terminating an
+/// element (or an attribute / `<script>` block). The report embeds
+/// benchmark-dataset text and LLM output verbatim — user-controllable
+/// inputs when the dataset is user-supplied — so every dynamic text
+/// value interpolated into the template passes through this (table
+/// language names are static but go through it too, uniformly).
+///
+/// `&` is replaced FIRST — replacing it afterwards would double-escape
+/// the entities introduced by the `<`/`>` replacements.
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Wrap `raw` in an ANSI SGR colour escape (`code` is the SGR colour code).
+///
+/// Helper: pad raw text then wrap with colour, so ANSI codes don't distort
+/// column width in the CLI report table. Every call site passes a string
+/// (raw or already-escaped cell text), so the parameter is `&str` rather
+/// than a `Display` generic.
+fn coloured(raw: &str, code: &str) -> String {
+    format!("\x1b[{}m{}\x1b[0m", code, raw)
+}
+
+/// Escape a value for interpolation into a JS string literal inside
+/// the report's `<script>` block (the chart's `labels` array):
+///
+/// 1. [`escape_html`] runs first (`&` / `<` / `>` → entities). Besides
+///    the HTML-level hygiene, this is what keeps a user-supplied
+///    dataset value containing `</script>` from terminating the report
+///    script block mid-literal (the HTML parser recognizes `</script`
+///    in script data; entity-escaping the angle brackets hides it).
+///    The produced entity tokens (`&amp;`, `&lt;`, `&gt;`) contain no
+///    character the JS pass below escapes, so they survive the second
+///    pass unchanged — no double-escaping.
+/// 2. The JS-literal pass is SINGLE-PASS over the HTML-escaped text:
+///    double quote (`\"`) and backslash (`\\`) — without these a
+///    dataset language value containing `"` would terminate the literal
+///    and the remainder of the value (user-controllable through a
+///    user-supplied dataset) would be interpreted as JavaScript — plus
+///    newline (\\n) and carriage return (\\r): a literal LF/CR inside
+///    a single-line JS string literal is a syntax error that breaks the
+///    entire report script — plus U+2028/U+2029 (JavaScript line
+///    terminators even though they are not C0 controls) and every
+///    remaining C0 control (`\\u00XX`; raw control bytes in string
+///    literals are rejected by some JS toolchains).
+///
+/// Single-pass means each input character is visited exactly once, so
+/// the backslashes introduced by escaping can never be re-escaped by a
+/// later pass (the old replace-chain had that danger in principle and
+/// missed `\\n` / `\\r` / controls entirely).
+///
+/// `pub(crate)`: the crate's test modules pin its escape behavior
+/// directly (unit level) in addition to the end-to-end report tests.
+pub(crate) fn escape_js_string(s: &str) -> String {
+    let html = escape_html(s);
+    let mut out = String::with_capacity(html.len() + 8);
+    for c in html.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// Generate a self-contained HTML report using an embedded template.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // single caller (run_benchmark); the parameters are the fixed set of pre-aggregated report values the template renderer consumes — bundling them into a struct would just add a type that is immediately destructured into the same arguments
 fn generate_html_report(
     results: &[ItemResult],
     total: usize,
@@ -438,8 +518,10 @@ fn generate_html_report(
     let rows = results
         .iter()
         .map(|r| {
-            let source_name = find_ground_truth_language(&r.source_lang).unwrap_or(&r.source_lang);
-            let target_name = find_ground_truth_language(&r.target_lang).unwrap_or(&r.target_lang);
+            let source_name =
+                escape_html(find_ground_truth_language(&r.source_lang).unwrap_or(&r.source_lang));
+            let target_name =
+                escape_html(find_ground_truth_language(&r.target_lang).unwrap_or(&r.target_lang));
 
             let llm_str = r.llm_detection.as_ref().map_or_else(String::new, |d| {
                 let indicator_class = if d.correct { "green" } else { "red" };
@@ -480,9 +562,9 @@ fn generate_html_report(
             };
 
             // Escape HTML entities for source, reference, and translation
-            let source_escaped = r.source.replace('&', "&amp;").replace('<', "&lt;");
-            let reference_escaped = r.reference.replace('&', "&amp;").replace('<', "&lt;");
-            let translated_escaped = r.translated.replace('&', "&amp;").replace('<', "&lt;");
+            let source_escaped = escape_html(&r.source);
+            let reference_escaped = escape_html(&r.reference);
+            let translated_escaped = escape_html(&r.translated);
 
             format!(
                 r#"<tr>
@@ -524,7 +606,10 @@ fn generate_html_report(
         .map(|r| {
             let s = find_ground_truth_language(&r.source_lang).unwrap_or(&r.source_lang);
             let t = find_ground_truth_language(&r.target_lang).unwrap_or(&r.target_lang);
-            format!("\"{}→{}\"", s, t)
+            // JS string-literal context (`const labels = [...]` inside the
+            // report's <script> block) — the value needs quote/backslash
+            // escaping in addition to the HTML escapes.
+            format!("\"{}→{}\"", escape_js_string(s), escape_js_string(t))
         })
         .collect::<Vec<_>>()
         .join(",");
@@ -545,6 +630,9 @@ fn generate_html_report(
 
     // Write to file
     let filename = "benchmark_report.html";
-    std::fs::write(filename, &html).expect("Failed to write HTML report");
+    if let Err(e) = std::fs::write(filename, &html) {
+        eprintln!("Failed to write HTML report: {e}");
+        return;
+    }
     println!("HTML report generated: {}", filename);
 }

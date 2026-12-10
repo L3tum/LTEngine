@@ -5,7 +5,14 @@
 //! fixed-size fallback.
 
 /// Split text on major sentence-ending punctuation marks followed by whitespace.
-/// Returns an iterator over the sentence fragments (punctuation is kept with the fragment).
+/// Returns the sentence fragments (punctuation is kept with the fragment).
+///
+/// Worst case: materializes the FULL text as a `Vec<(usize, char)>`
+/// (`char_indices().collect()`) before scanning — O(L) transient memory
+/// on top of the input itself. Acceptable because the input is bounded
+/// by `--char-limit` (default 50000 chars → ~800 KiB of index pairs at
+/// the bound), and the index vector gives O(1) separator lookahead
+/// (`chars.get(i + 1)`) without a second pass.
 fn split_sentences(text: &str) -> Vec<String> {
     // We look for ". ", "? ", "! ", "; ", ": " (or their line-break variants) as separators.
     let sentence_punct: &[char] = &['.', '?', '!', ';', ':'];
@@ -95,6 +102,15 @@ pub fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
 
 /// Iterative grouping of segments (paragraphs or sentences), with a separator and
 /// fallback to recursive chunking. Avoids deep recursion.
+///
+/// Worst case: every merge attempt allocates + scans the combined string
+/// (`format!` + a character count over it), so a segment stream that
+/// never merges cleanly costs O(current_len) per attempt. Acceptable
+/// because the whole input is bounded by `--char-limit` and each chunk
+/// by `--chunk-size` (defaults 50000/5000): the pathological
+/// maximally-unsplittable text tops out at ~(char-limit/chunk-size)²
+/// character operations (~5·10⁵ at the defaults) — negligible next to
+/// the backend LLM round-trip the chunks exist for.
 fn chunk_with_fallback(segments: Vec<&str>, separator: &str, max_chars: usize) -> Vec<String> {
     let mut chunks = Vec::new();
     let mut current = String::new();

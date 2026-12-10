@@ -10,14 +10,31 @@
 //! up without a cache purge. **Vendor assets** (third-party files this
 //! project does not edit: minified JS libraries, fonts, vendored CSS) are
 //! served `public, max-age=31536000, immutable` because they never change
-//! under a given binary. When you edit or add a project-edited file,
-//! extend the `no-cache` arm of `cache_control_for` (and the matching
-//! list in `tests/frontend.rs`).
+//! under a given binary — except `static/js/prism.min.js`, which was
+//! replaced in this release and is served `no-cache` for one release
+//! cycle so cached clients revalidate (see [`cache_control_for`]). When
+//! you edit or add a project-edited file, extend the `no-cache` arm of
+//! `cache_control_for` (and the matching list in `tests/frontend.rs`).
 
 use actix_web::{HttpRequest, HttpResponse, Result as ActixResult};
 use bytes::Bytes;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
+/// The embedded-file lookup map (path → bytes + metadata), built ONCE at
+/// first use.
+///
+/// Why: `generate()` (the build-time-included generated code) allocates a
+/// FRESH `HashMap` and re-inserts every embedded file on every call, so
+/// calling it per request paid that allocation + insert pass on every
+/// static request for data that is immutable for the process lifetime —
+/// the bytes are `&'static` slices embedded at build time, so building
+/// the map once is safe. Behavior is identical (same paths, same bytes,
+/// same mime types).
+pub(crate) static EMBEDDED_FILES: LazyLock<HashMap<&'static str, static_files::Resource>> =
+    LazyLock::new(generate);
 
 /// Content-Security-Policy applied to every frontend response (including
 /// 404s — every path in `serve_static` attaches it).
@@ -50,33 +67,6 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 ///   so SRI hashes add nothing; the CSP covers the threat model.
 const CSP_HEADER: &str = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';";
 
-/// Minimal MIME type lookup — avoids adding `mime_guess` as a direct dep.
-fn get_mime_type(path: &str) -> &'static str {
-    if let Some(ext) = path.rsplit('.').next() {
-        return match ext {
-            "html" | "htm" => "text/html",
-            "css" => "text/css",
-            "js" => "application/javascript",
-            "json" => "application/json",
-            "svg" => "image/svg+xml",
-            "woff" => "font/woff",
-            "woff2" => "font/woff2",
-            "ttf" => "font/ttf",
-            "eot" => "application/vnd.ms-fontobject",
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "ico" => "image/x-icon",
-            "webp" => "image/webp",
-            "xml" => "text/xml",
-            "txt" => "text/plain",
-            "map" => "application/json",
-            _ => "application/octet-stream",
-        };
-    }
-    "application/octet-stream"
-}
-
 /// Cache policy for served frontend assets:
 ///
 /// * **Project-edited files are `no-cache`** — revalidated on every load
@@ -87,13 +77,23 @@ fn get_mime_type(path: &str) -> &'static str {
 ///   third-party, version-stable files this project does not edit
 ///   (minified JS libraries, fonts, vendored CSS). They never change
 ///   under a given binary, so browsers may cache them forever.
+///   ONE-RELEASE-CYCLE exception: `static/js/prism.min.js` is served
+///   `no-cache` because the vendored file was replaced in this release
+///   — clients that cached the old bytes under `immutable` would keep
+///   them for a year without revalidating, so caches must revalidate
+///   once; move it back to the immutable class in the next release.
 fn cache_control_for(path: &str) -> &'static str {
     match path {
         "index.html"
         | "static/app.js"
         | "static/inst-trans.js"
         | "static/css/main.css"
-        | "static/prism-config.js" => "no-cache",
+        | "static/prism-config.js"
+        // ONE-RELEASE-CYCLE exception: the vendored prism.min.js was
+        // replaced in this release, so cached clients must revalidate
+        // once — move it back to the immutable class in the next
+        // release.
+        | "static/js/prism.min.js" => "no-cache",
         _ => "public, max-age=31536000, immutable",
     }
 }
@@ -107,13 +107,12 @@ fn cache_control_for(path: &str) -> &'static str {
 /// [`cache_control_for`] Cache-Control header (project-edited files are
 /// revalidated on every load; vendor assets are immutable).
 pub async fn serve_static(req: HttpRequest) -> ActixResult<HttpResponse> {
-    let generated = generate();
     let path = req.path();
 
     // For `/`, an empty path, or a directory-like path (ending in `/`),
     // serve index.html.
     if path == "/" || path.is_empty() || path.ends_with('/') {
-        if let Some(file) = generated.get("index.html") {
+        if let Some(file) = EMBEDDED_FILES.get("index.html") {
             // `file.data` is `&'static [u8]` (embedded at build time), so
             // the body is a zero-copy static slice — the old `.to_vec()`
             // memcpy'd the whole asset into a fresh allocation per request.
@@ -133,8 +132,11 @@ pub async fn serve_static(req: HttpRequest) -> ActixResult<HttpResponse> {
     // For normal file paths, remove leading `/`
     let lookup_path = path.strip_prefix('/').unwrap_or(path);
 
-    if let Some(file) = generated.get(lookup_path) {
-        let mime = get_mime_type(lookup_path);
+    if let Some(file) = EMBEDDED_FILES.get(lookup_path) {
+        // The MIME type was assigned at BUILD time by static-files
+        // (via `mime_guess`) and embedded in the `Resource` entry —
+        // no per-request extension table needed.
+        let mime = file.mime_type;
         // Zero-copy: the embedded data is `&'static [u8]`.
         let body = Bytes::from_static(file.data);
         return Ok(HttpResponse::Ok()

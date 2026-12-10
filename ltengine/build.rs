@@ -1,3 +1,7 @@
+//! Build script: embeds `./resources` (the frontend) into the binary via
+//! `static_files`, filtering out `*.test.js` files so test infrastructure
+//! is never served from the production web root.
+
 use static_files::resource_dir;
 
 fn main() -> std::io::Result<()> {

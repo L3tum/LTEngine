@@ -108,7 +108,7 @@
 
 <script>
 // Bar chart for BLEU scores
-(function() {{
+(function() {
     const canvas = document.getElementById('bleuChart');
     const ctx = canvas.getContext('2d');
     const data = [{__data__}];
@@ -117,7 +117,7 @@
     const maxVal = 1.0;
     const padding = 20;
     const barPadding = 4;
-    data.forEach((val, i) => {{
+    data.forEach((val, i) => {
         const barHeight = (val / maxVal) * (canvas.height - padding * 2);
         const x = padding + i * barWidth + barPadding / 2;
         const y = canvas.height - padding - barHeight;
@@ -128,18 +128,20 @@
         ctx.textAlign = 'center';
         ctx.fillText(val.toFixed(2), x + (barWidth - barPadding) / 2, y - 5);
         ctx.fillText(labels[i], x + (barWidth - barPadding) / 2, canvas.height - padding + 15);
-    }});
-}})();
+    });
+})();
 
 // Expandable rows
-document.querySelectorAll('.clickable').forEach(cell => {{
-    cell.addEventListener('click', () => {{
+document.querySelectorAll('.clickable').forEach(cell => {
+    cell.addEventListener('click', () => {
         const row = cell.parentElement;
-        const detail = row.querySelector('.detail');
+        // The detail row is a sibling <tr> of the header row (not a
+        // child), so the lookup crosses to the next row.
+        const detail = row.nextElementSibling.querySelector('.detail');
         detail.classList.toggle('show');
         cell.classList.toggle('expanded');
-    }});
-}});
+    });
+});
 </script>
 </body>
 </html>

@@ -5,7 +5,6 @@ use super::support::*;
 use crate::prompt::TranslationSyntax;
 use actix_web::test as actix_test;
 use actix_web::{App, web};
-use std::sync::Arc;
 
 /// GET /frontend/settings exposes the server-level translation syntax.
 #[actix_web::test]
@@ -14,7 +13,7 @@ async fn test_frontend_settings_translation_syntax() {
     args.translation_syntax = TranslationSyntax::IndexTranslate;
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .service(crate::endpoints::get_frontend_settings),
     )
     .await;
@@ -27,7 +26,7 @@ async fn test_frontend_settings_translation_syntax() {
 
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(test_args())))
+            .app_data(web::Data::new(test_server_config(&test_args())))
             .service(crate::endpoints::get_frontend_settings),
     )
     .await;
@@ -37,8 +36,10 @@ async fn test_frontend_settings_translation_syntax() {
     let resp: serde_json::Value =
         actix_test::read_body_json(actix_test::call_service(&app, req).await).await;
     assert_eq!(resp["translationSyntax"], "default");
-    // Without --api-key the server does not require one from clients.
+    // Without --api-key the server does not require one from clients and
+    // reports that API-key authentication is not configured.
     assert_eq!(resp["keyRequired"], false);
+    assert_eq!(resp["apiKeys"], false);
 
     // With --api-key configured, keyRequired reflects the server-side
     // auth mode (previously hardcoded to `false` regardless).
@@ -46,7 +47,7 @@ async fn test_frontend_settings_translation_syntax() {
     args.api_key = "secret".to_string();
     let app = actix_test::init_service(
         App::new()
-            .app_data(web::Data::new(Arc::new(args)))
+            .app_data(web::Data::new(test_server_config(&args)))
             .service(crate::endpoints::get_frontend_settings),
     )
     .await;
@@ -56,6 +57,10 @@ async fn test_frontend_settings_translation_syntax() {
     let resp: serde_json::Value =
         actix_test::read_body_json(actix_test::call_service(&app, req).await).await;
     assert_eq!(resp["keyRequired"], true);
+    // With --api-key configured the server reports API-key authentication
+    // as active (a LibreTranslate-derived frontend shows its key input
+    // based on this field).
+    assert_eq!(resp["apiKeys"], true);
 }
 
 /// GET /languages must keep its exact JSON shape (code/name/targets only).
@@ -131,16 +136,20 @@ fn test_frontend_inst_trans_no_client_side_assembly() {
 /// * inst-trans.js before app.js — app.js calls instTransConstraintLines
 ///   declared in inst-trans.js (it would throw at runtime if reversed).
 ///
-/// All five trailing scripts are `defer`red (they must not block first
-/// paint). `defer` preserves document execution order
-/// (after parsing, in order, before DOMContentLoaded), so the dependencies
-/// above hold unchanged; the pins below fail if either the deferral or
-/// the order regresses. Deferring only the two small new scripts would
-/// break the Prism dependency (prism.min.js would execute during parsing
-/// and auto-highlight on DOMContentLoaded).
+/// All six scripts on the page are `defer`red (they must not block first
+/// paint): vue2.js in <head> plus the five trailing scripts. `defer`
+/// preserves document execution order (after parsing, in order, before
+/// DOMContentLoaded), so vue2.js still runs before app.js (Vue defined by
+/// then) and the dependencies above hold unchanged; the pins below fail
+/// if either the deferral or the order regresses. Deferring only the two
+/// small new scripts would break the Prism dependency (prism.min.js would
+/// execute during parsing and auto-highlight on DOMContentLoaded).
 #[test]
 fn test_index_html_script_order() {
     let html = include_str!("../../resources/index.html");
+    let vue = html
+        .find("<script src=\"/static/js/vue2.js\" defer></script>")
+        .expect("deferred vue2.js script tag missing from index.html");
     let prism_config = html
         .find("<script src=\"/static/prism-config.js\" defer></script>")
         .expect("deferred prism-config.js script tag missing from index.html");
@@ -157,6 +166,10 @@ fn test_index_html_script_order() {
         .find("<script src=\"/static/js/materialize.min.js\" defer></script>")
         .expect("deferred materialize.min.js script tag missing from index.html");
     assert!(
+        vue < app,
+        "vue2.js must load before app.js in document order so Vue is defined when app.js runs (positions {vue} vs {app})"
+    );
+    assert!(
         prism_config < prism,
         "prism-config.js must be loaded before prism.min.js so Prism.manual is set first (positions {prism_config} vs {prism})"
     );
@@ -167,6 +180,23 @@ fn test_index_html_script_order() {
     assert!(
         materialize < prism_config && prism_config < inst && inst < prism && prism < app,
         "trailing scripts must keep document order: materialize < prism-config < inst-trans < prism < app (positions {materialize}, {prism_config}, {inst}, {prism}, {app})"
+    );
+
+    // main.css is referenced without the ?v=... cache-buster query string
+    // (both the preload and the stylesheet reference): static_handler
+    // serves project-edited files no-cache, so the version query string
+    // was a redundant second cache strategy doing the same job.
+    assert!(
+        !html.contains("main.css?v="),
+        "main.css must be referenced without a ?v= query string (served no-cache)"
+    );
+    assert!(
+        html.contains("<link rel=\"preload\" href=\"/static/css/main.css\" as=\"style\"/>"),
+        "main.css preload link (query-string-free) missing from index.html"
+    );
+    assert!(
+        html.contains("<link rel=\"stylesheet\" href=\"/static/css/main.css\" />"),
+        "main.css stylesheet link (query-string-free) missing from index.html"
     );
 }
 
@@ -340,6 +370,11 @@ async fn test_static_responses_cache_control() {
         "/static/inst-trans.js",
         "/static/css/main.css",
         "/static/prism-config.js",
+        // ONE-RELEASE-CYCLE exception (see cache_control_for in
+        // static_handler.rs): the vendored prism.min.js was replaced in
+        // this release, so it revalidates once before returning to the
+        // immutable class in the next release.
+        "/static/js/prism.min.js",
     ] {
         let req = actix_test::TestRequest::get().uri(uri).to_request();
         let resp = actix_test::call_service(&app, req).await;
@@ -357,7 +392,6 @@ async fn test_static_responses_cache_control() {
 
     // Vendor assets — immutable, cacheable for a year.
     for uri in [
-        "/static/js/prism.min.js",
         "/static/js/materialize.min.js",
         "/static/js/vue2.js",
         "/static/css/materialize.min.css",
@@ -384,4 +418,31 @@ async fn test_static_responses_cache_control() {
         .to_request();
     let resp = actix_test::call_service(&app, req).await;
     assert_eq!(resp.status(), 404);
+}
+
+/// The embedded-file map (`static_handler::EMBEDDED_FILES`, built once
+/// via `LazyLock` instead of per request) must contain the frontend
+/// entry points `serve_static` resolves against, with non-empty
+/// `&'static` bodies — pins the lookup keys without an HTTP round-trip.
+#[test]
+fn test_embedded_file_map_shape() {
+    let files = &crate::static_handler::EMBEDDED_FILES;
+    for key in [
+        "index.html",
+        "static/app.js",
+        "static/inst-trans.js",
+        "static/js/vue2.js",
+    ] {
+        let entry = files
+            .get(key)
+            .unwrap_or_else(|| panic!("{key:?} missing from the embedded file map"));
+        assert!(!entry.data.is_empty(), "{key:?} has an empty embedded body");
+        assert!(!entry.mime_type.is_empty(), "{key:?} has no mime type");
+    }
+    // Test infrastructure must not be embedded (build.rs filters
+    // `*.test.js` out of the production web root).
+    assert!(
+        files.keys().all(|k| !k.ends_with(".test.js")),
+        "a *.test.js file leaked into the embedded frontend"
+    );
 }

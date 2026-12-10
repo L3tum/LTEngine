@@ -8,12 +8,6 @@ Free and Open Source Local AI Machine Translation API, written in Rust, entirely
 
 > ⚠️ LTEngine is in active development. Check the [Roadmap](#roadmap) for current limitations.
 
-> 💡 **Migration from llama.cpp version:** Previous versions of LTEngine ran llama.cpp directly (with GPU layer offloading). This version uses an external backend (Ollama, vLLM, etc.) via the OpenAI-compatible API. Models must now be loaded on the backend side. To upgrade:
-> 1. Set up an external inference server (e.g., `ollama pull gemma3-4b`)
-> 2. Run with CLI: `ltengine --backend-host localhost:11434 -m gemma3-4b`
-> 3. Or via environment variables: `export LTE_BACKEND_HOST=localhost:11434 LTE_MODEL=gemma3-4b && ltengine`
-> 4. The old `--model-file` and `--cpu` options are removed — the backend handles GPU/CPU decisions.
-
 ## Requirements
 
  * [Rust](https://www.rust-lang.org/)
@@ -42,10 +36,13 @@ To use a different backend or model:
 ./target/release/ltengine --backend-host http://localhost:8000 -m meta-llama/Llama-3-8b
 ```
 
-**Error handling:**
-- **Retry logic:** LTEngine automatically retries failed requests with exponential backoff (default: 5 attempts) for transient errors (timeouts, connection issues, HTTP 5xx server errors, HTTP 429 rate limiting, HTTP 408 request timeouts). Client errors (401 auth, 404 model not found) are returned immediately with clear messages. A backend response that is empty after processing (e.g. a thinking-block-only reply) returns 502.
-- **Model validation:** On provider initialization (lazy, triggered by first request or periodic recheck), the provider checks if the specified model is available on the backend (queries Ollama's `/api/tags` or `/v1/models`). If the model is not found, it lists available models and fails gracefully without crashing the service.
-- **API keys:** Use `--api-key` to require authentication on incoming translation requests. Use `--backend-api-key` to authenticate with the external backend (passed as Bearer token). The keys are never logged; only status codes appear in error messages.
+### Migrating from the llama.cpp version
+
+> Previous versions of LTEngine ran llama.cpp directly (with GPU layer offloading). This version uses an external backend (Ollama, vLLM, etc.) via the OpenAI-compatible API. Models must now be loaded on the backend side. To upgrade:
+> 1. Set up an external inference server (e.g., `ollama pull gemma3-4b`)
+> 2. Run with CLI: `ltengine --backend-host localhost:11434 -m gemma3-4b`
+> 3. Or via environment variables: `export LTE_BACKEND_HOST=localhost:11434 LTE_MODEL=gemma3-4b && ltengine`
+> 4. The old `--model-file` and `--cpu` options are removed — the backend handles GPU/CPU decisions.
 
 ## Models
 
@@ -60,14 +57,14 @@ LTEngine now delegates model loading to the backend server. You can use any mode
 
 See your backend's documentation for the full model list and how to pull/load models.
 
-> **Tip for Docker users:** Run `ollama pull gemma3-4b` in your Ollama container before starting the service, or pull it from the host. The docker-compose setup below handles this automatically.
+> **Tip for Docker users:** Run `ollama pull gemma3-4b` in your Ollama container before starting the service, or pull it from the host. The bundled `docker-compose.yml` does not pull models (its Ollama service is optional and commented out by default): if you enable it, pull after starting the stack with `docker compose exec ollama ollama pull gemma3-4b`.
 
 ### Simple
 
 Request:
 
 ```javascript
-const res = await fetch("http://0.0.0.0:5050/translate", {
+const res = await fetch("http://localhost:5050/translate", {
   method: "POST",
   body: JSON.stringify({
     q: "Hello!",
@@ -100,14 +97,14 @@ For JSON requests, `q` can also be an array of strings for batch translation (AP
 
 The response keeps the same shape, but `translatedText` becomes an array. When `source` is `"auto"`, `detectedLanguage` is also returned as an array. Batch requests accept up to 50 strings by default; configure this with `--batch-limit` / `LTE_BATCH_LIMIT`.
 
-List of language codes: https://0.0.0.0:5000/languages
+List of language codes: http://localhost:5050/languages
 
 ### Auto Detect Language
 
 Request:
 
 ```javascript
-const res = await fetch("http://0.0.0.0:5000/translate", {
+const res = await fetch("http://localhost:5050/translate", {
   method: "POST",
   body: JSON.stringify({
     q: "Ciao!",
@@ -132,6 +129,12 @@ Response:
 }
 ```
 
+Note: `source: "auto"` can never detect `zt` (Traditional Chinese, `zh-Hant`) — whatlang's Chinese classifier covers Mandarin as a whole, so detected Chinese reports as `zh` at best. Send `source: "zt"` explicitly for Traditional Chinese.
+
+When the server runs with `--llm-detect`, the `detectedLanguage` object gains a `detector` field: `"llm"` when the LLM's answer was parsed, `"llm-fallback"` when the LLM path failed (provider error, unparseable or truncated answer) and the local whatlang result was returned instead. In default mode the field is absent.
+
+`POST /detect` (the standalone detection endpoint) accepts the same `q` shapes (string or string array) and honors `--request-deadline`: when the deadline is set (> 0), the detection round-trips run inside a wall-clock timeout and an expiry fails with **504 Gateway Timeout** instead of holding the request (and its `--max-parallel` budget slots) unboundedly. In default (whatlang-direct) mode detection is local and instant, so the timeout only fires in pathological cases. Under `--llm-detect`, each `/detect` result carries the same `detector` field documented above, and the HTTP status stays 200 even when the LLM path degraded — clients integrating `--llm-detect` must read `detector` to know a result was degraded.
+
 ### Health Check Endpoints
 
 **Service health:** `GET /health`
@@ -141,12 +144,13 @@ console.log(await res.json());
 // { "status": "ok", "service": "ltengine", "version": "0.1.1" }
 ```
 
-**Backend health:** `GET /health/backend` — checks if the translation backend is reachable and returns the backend status (200 or 503).
+**Backend health:** `GET /health/backend` — probes the backend's `{base}/health` endpoint and returns 200 when the backend is reachable, 503 otherwise. **Ollama compatibility:** Ollama does not implement `/health` and answers 404 to it, so a **404 is treated as reachable** (the server is up); any other non-2xx status (e.g. 503) still reports the backend as unhealthy. 503 has two distinguishable states in the response body (both stay HTTP 503 so LibreTranslate-compatible consumers key off the status): `"Backend not yet initialized"` when the provider slot is empty (before the background initialization has produced a provider, or after a provider was dropped pending recreation) and `"Backend is not reachable"` when a provider exists but its connectivity probe failed.
 ```javascript
 const res = await fetch("http://localhost:5050/health/backend");
 console.log(await res.json());
 // { "status": "ok", "backend": "Backend is reachable" }
 // or { "status": "error", "backend": "Backend is not reachable" }
+// or { "status": "error", "backend": "Backend not yet initialized" }
 ```
 
 These endpoints are useful for health probes in load balancers and monitoring tools.
@@ -155,11 +159,46 @@ These endpoints are useful for health probes in load balancers and monitoring to
 
 ### Request Body Formats
 
-`/translate` and `/detect` accept `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`. Note the HTTP-layer size limits (actix-web defaults, applied before server-side validation):
+`/translate` and `/detect` accept `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`. Note the HTTP-layer size limits (applied before server-side validation): **all three content types are capped at 2 MiB**, each by a server-registered config:
 
-- `application/x-www-form-urlencoded` bodies are capped at **32 KiB** (actix-web's default `FormConfig` limit); larger urlencoded bodies get a 413 from the HTTP layer instead of the server's 400 character-limit message. Use JSON or multipart for large texts.
-- JSON bodies are subject to actix-web's default 2 MB limit; within that, the server's `--char-limit` validation applies.
-- Multipart bodies are read by actix-web's `Multipart` extractor (no equivalent 32 KiB cap); the server's `--char-limit` validation applies to `q`.
+- JSON bodies are capped at **2 MiB** by a server-registered `JsonConfig` — this pins actix-web's current default limit, so there is no behavior change; within the cap, the server's `--char-limit` validation applies.
+- `application/x-www-form-urlencoded` bodies are capped at **2 MiB** by a server-registered `FormConfig`, deliberately raised from actix-web's 32 KiB internal default so all three content types share one cap — urlencoded clients can now use `--char-limit` for large texts (including non-Latin scripts) instead of hitting the HTTP layer's 413 at 32 KiB. Oversized urlencoded bodies get a **413** from the HTTP layer instead of the server's 400 character-limit message.
+- Multipart bodies are capped at **2 MiB total** by a server-registered `MultipartFormConfig` (overriding actix-multipart's 50 MiB library default), as before; oversized multipart bodies get a **400** ("Invalid request payload") from actix-multipart's error handling before the server's `--char-limit` validation can run (the asymmetry vs the JSON/form **413** is actix-multipart's `ResponseError` impl, which maps body-overflow to 400 rather than 413). Multipart `q` is always a **single string** — batch `q` arrays are JSON-only (form/multipart fields cannot express arrays).
+
+**Response compression:** response bodies are gzip-compressed for clients that send `Accept-Encoding: gzip` (actix-web `Compress` middleware); clients that do not advertise gzip receive responses byte-identical to before the middleware was added.
+
+**`tone` validation:** the optional `tone` field of `/translate` is validated against `neutral` | `formal` | `informal`; unknown values are rejected with **400** (`Invalid tone. Supported tones: neutral, formal, informal`). The check applies unconditionally — `index-translate` mode ignores tone semantically (no tone slot in its prompt) but still rejects unknown values.
+
+### Request Reports
+
+`/translate` also accepts two optional boolean request fields — `enable_cleanup_reporting` and `enable_performance_reporting` — that opt into a per-request `reports` object in the response (an additive extension that preserves LibreTranslate compatibility; the `reports` field is present only when at least one flag is `true`, so a client that sends neither gets the unchanged response shape). `reports.cleanup` reports what the invisible-Unicode cleanup pass did to the backend output: `removed` (invisible characters stripped) and `replaced` (soft hyphens rewritten to normal hyphens) character counts, summed across all texts of the request (`0`/`0` when the server runs with `--disable-cleanup`). `reports.performance` carries per-phase wall-clock timings in milliseconds: a `detect` object (language detection) and a `translate` object (translation), each with a `total_ms` total and a `per_text_ms` array in input order (`detect` is `total_ms: 0` with an empty `per_text_ms` when `source` is not `"auto"`). The bundled web frontend sends both flags on every request and renders both reports.
+
+Request:
+
+```javascript
+{
+    "q": "Hello!",
+    "source": "en",
+    "target": "es",
+    "enable_cleanup_reporting": true,
+    "enable_performance_reporting": true
+}
+```
+
+Response:
+
+```javascript
+{
+    "translatedText": "¡Hola!",
+    "reports": {
+        "cleanup": { "removed": 0, "replaced": 1 },
+        "performance": {
+            "detect": { "total_ms": 0, "per_text_ms": [] },
+            "translate": { "total_ms": 812, "per_text_ms": [812] }
+        }
+    }
+}
+```
 
 ### instTrans Constrained Translation (Index-Translate)
 
@@ -187,7 +226,7 @@ For the bilibili Index-Translate model family, requests set `"syntax": "index-tr
 
 ### Source equals Target Behavior
 
-If the `source` and `target` parameters are the same (e.g., both `"en"`), the API returns the original text **without** calling the translation backend (in `default` syntax mode). This is a performance optimization to avoid unnecessary LLM calls, but it means that the text is not "improved" or "corrected" in the same language. If you need text improvement in the same language, you should use a different approach (e.g., set the source to `"auto"` or use a different API).
+If the `source` and `target` parameters are the same (e.g., both `"en"`), the API returns the original text **without** calling the translation backend (in `default` syntax mode). This is a performance optimization to avoid unnecessary LLM calls, but it means that the text is not "improved" or "corrected" in the same language. If you need text improvement in the same language, see the `index-translate` exception below, which reaches the backend for same-language requests. The returned text is the **trim-normalized echo, not byte-exact**: the echo still passes through `improve_formatting` (which trims leading/trailing whitespace and mirrors trailing punctuation/casing against the source) and through the invisible-Unicode cleanup step (unless `--disable-cleanup`), so e.g. a `q` with leading or trailing whitespace comes back trimmed.
 
 The exception is `syntax: "index-translate"`: same-language requests **do** reach the backend, where they act as a constrained rewrite (the Index-Translate models are trained to rewrite text in the same language under constraints). A response that is empty after stripping the model's thinking block is rejected with 502 rather than echoing the input.
 
@@ -222,12 +261,126 @@ machine, set `--api-key` and/or bind to `127.0.0.1` and front the
 server with a reverse proxy that can terminate TLS and apply rate
 limits.
 
+Beyond that exposure, the following capacity/DoS characteristics are
+**consciously accepted trade-offs for the local-deployment threat model**
+(one user's own machine feeding one local LLM) rather than silently
+inherited — deployments exposed beyond loopback should set `--api-key`,
+bind `127.0.0.1`, and use a non-zero `--request-deadline`:
+
+- **No per-client rate limiting** — accepted as-is for local use
+  (stated above).
+- **No `Origin` header check on `/translate` or `/detect`** — a
+  malicious page opened in a victim's browser could fire
+  translation/detection requests against the local service using the
+  victim's connection (CSRF-style resource consumption). Assessed
+  **low**: the responses carry no data the page couldn't get itself, and
+  the same-origin policy prevents the page from reading the responses
+  (no exfiltration channel).
+- **`--request-deadline 0` (the default) lets requests waiting for a
+  `--max-parallel` backend-call slot wait unboundedly** on a slow/hung
+  backend — already documented as a startup [WARNING](#startup-warnings);
+  accepted as the default for local use where a long translation is
+  normal. Mitigation: a non-zero `--request-deadline`.
+- **When `--request-deadline` fires, the client wait is cancelled (504)
+  but any in-flight backend generation it was waiting on is NOT
+  cancelled** — it runs to completion, bounded by `--max-parallel` and
+  `--backend-timeout`. Accepted: mid-generation cancellation is not
+  supported by the backends.
+- **Payload-shape validation errors are visible to unauthenticated
+  callers before the `--api-key` check** — shape 400s ("Invalid
+  request: missing q parameter", missing `source`/`target`, blank `q`,
+  "Unsupported content-type") are returned before the key gate runs. The
+  ordering is deliberate, not a leak: the messages are fixed strings
+  carrying no server-side detail (nothing guessable is revealed), while
+  distinguishing shape errors from auth errors lets API clients diagnose
+  malformed requests even without credentials.
+
+The web frontend also persists the in-progress translation in the page's
+URL query string (`?q=<text>` via `history.replaceState` — deliberately
+`replaceState` rather than `pushState`, so repeated keystrokes do not
+flood the history stack). The URL can therefore carry up to `--char-limit`
+characters of user text (default 50k), and anything that records URLs may
+log user content: the browser's own history is avoided by `replaceState`,
+but server access logs or reverse-proxy logs on a non-localhost deployment
+are not — another reason the tool is aimed at localhost.
+
+### Security notes
+
+- **Secrets in process listings (shared hosts).** Secret flags passed as
+  CLI arguments (`--api-key`, `--backend-api-key`) are visible to any local
+  user via `ps` / `/proc/<pid>/cmdline` on shared (multi-user) hosts.
+  Every CLI option has an `LTE_*` environment-variable binding (`LTE_API_KEY`,
+  `LTE_BACKEND_API_KEY`, … — see the table below), so **prefer the
+  environment form on multi-user machines**: environment variables do not
+  appear in `ps` output (they remain readable via `/proc/<pid>/environ`, but
+  only by the process owner or root).
+- **Web UI persists the API key in the browser's `localStorage`.** The key
+  you set in the web frontend is stored in `localStorage` and travels in
+  the body of every request (standard for this class of frontend).
+  `localStorage` is only readable by same-origin scripts, and the page's
+  CSP (`script-src 'self'` without `'unsafe-inline'`) limits who can read
+  it to the app's own scripts.
+- **`X-Content-Type-Options: nosniff` on every response.** All HTTP responses
+  — API answers and static files alike — carry `X-Content-Type-Options: nosniff`
+  (actix `DefaultHeaders` middleware), which stops browsers from MIME-sniffing
+  response bytes into another (executable) content type.
+- **The backend HTTP client never follows redirects.** The reqwest client used
+  for all backend calls is built with `redirect::Policy::none()`: a 3xx answer
+  from the backend surfaces as a backend error (or falls through to the next
+  model-enumeration stage) instead of being followed — following a redirect
+  would send the backend Bearer token and the prompt payload to whatever
+  arbitrary host the `Location` header names.
+- **Keys are never logged.** `--api-key` and `--backend-api-key` values
+  never appear in logs; only status codes appear in error messages.
+
+### Vendored frontend libraries: accepted risks
+
+The embedded frontend vendors two libraries that are end-of-life (EOL) and sit in the affected range of published CVEs. The risks below are **ACCEPTED** with the stated mitigations, and replacement is scheduled on the [roadmap](#roadmap).
+
+- **Vue 2.6.14 is EOL** (Vue 2's security support ended 2023-12-31; no further patches will be published). `CVE-2024-9506` (a ReDoS in the template parser's `parseHTML`) is assessed **unreachable on this page**: the vulnerable code path is the *runtime template compiler*, and the page compiles only its own static in-DOM markup from `index.html` at load time — there is no attacker-controlled template compilation (the CSP's `'unsafe-eval'` exists precisely for Vue 2's runtime template compiler; it does not open a remote-code path). Replacing Vue 2 with Vue 3 (which would also let the CSP drop `'unsafe-eval'` once templates are pre-compiled) is a roadmap item.
+- **Materialize 1.0.0 is EOL** (the last release; the project is no longer maintained) and has **4 known XSS CVEs**: `CVE-2019-11002` (Tooltip), `CVE-2019-11003` (Autocomplete), `CVE-2019-11004` (Toast, affects through 1.0.0), and `CVE-2022-25349` (improper escape of user input in the autocomplete component). Assessed **low** because the vulnerable components (Tooltip, Autocomplete, Toast) are never instantiated on this page: the only Materialize component the app initializes is `Sidenav`, and the language/tone selects are native `<select class="browser-default">` elements for which Materialize's FormSelect builds **no widget at all** (the app calls no `M.FormSelect.init()`). No user input is passed to Materialize's DOM-manipulation APIs, so the attack surface those CVEs describe is not reachable through this app.
+- **Prism.js** is vendored as a single-file build (core + markup/css/clike/javascript + file-highlight plugin) built from the PrismJS/prism master source — newer than the latest tagged release 1.29.0, whose version the file does not carry. It is pinned by its SHA256 in `ltengine/resources/static/SHA256SUMS` rather than by version number (the checksum IS the pin), and being newer than 1.29.0 it is outside the affected range of `CVE-2024-53382` (DOM clobbering via a shadowable `document.currentScript` lookup in the autoloader plugin; affects Prism through 1.29.0). The component set is unchanged.
+
+Mitigations in force: the strict [Content-Security-Policy](#content-security-policy-frontend) (`script-src 'self' 'unsafe-eval'` without `'unsafe-inline'`, `connect-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), fully self-hosted (embedded-in-binary) scripts with no remote origins, and the absence of any user-input-to-DOM-API channel described above.
+
 ### Retry and Reliability
 
-The service will not crash if the backend is initially unreachable. During startup:
-- It attempts to connect to the backend with exponential backoff (default: 5 attempts with base delay of 1s)
-- If all attempts fail, it logs the error but the service continues running
-- The first translation request will retry and attempt to recreate the provider
+The service will not crash if the backend is initially unreachable. **Bind-first startup:** the HTTP server binds and starts serving **immediately** — it does not wait for the initial backend probe. Provider initialization runs in the background with exponential backoff (default: 5 attempts with base delay of 1s); until it produces a provider, `GET /health/backend` reports 503 and translation requests fall back to on-first-use provider creation. If the initial attempts fail, the service continues running: the first translation request retries and attempts to recreate the provider.
+
+> **Exception:** benchmark mode (`--benchmark`) awaits provider initialization **synchronously** before running — a benchmark run implies a working backend, so there is no background warm-up.
+
+- **Retry logic:** LTEngine automatically retries failed requests with exponential backoff (default: 5 attempts) for transient errors (timeouts, connection issues, HTTP 5xx server errors, HTTP 429 rate limiting, HTTP 408 request timeouts). Client errors from the translation call itself (401 → 403, 404 model not found) are returned immediately with clear messages. A backend response that is empty after processing (e.g. a thinking-block-only reply) returns 502.
+- **Backend authentication failure:** if the backend rejects LTEngine's own credentials (HTTP 401 on the model-enumeration endpoints `/v1/models` / `/api/tags` — i.e. `--backend-api-key` is wrong or missing), provider creation fails **immediately without any retry/backoff**, and `/translate` answers **403** with `{"error": "Translation backend authentication failed (check --backend-api-key)"}`. This is a permanent configuration error, not a transient "backend down" 503 — the periodic model rechecker likewise treats repeated 401s as a logged no-op rather than retrying.
+- **Model validation:** On provider initialization (a background task at startup, lazy on first request, or the periodic recheck), the provider checks if the specified model is available on the backend (queries Ollama's `/api/tags` or `/v1/models`). If the model is not found, it lists available models and fails gracefully without crashing the service.
+
+**Worst-case retry chain durations** (computed from the retry loops in `ltengine/src/backend/mod.rs`; each in-flight backend call is bounded by `--backend-timeout`, and the backoff wait after a failed attempt *n* is `--retry-delay` ms × 2^(n−1), **clamped at 60 s**):
+
+- **One backend call chain** (default settings: `--retry-attempts 5`, `--retry-delay 1000`, `--backend-timeout 120`): up to 5 calls × 120 s + (1+2+4+8) s of backoff = **615 s ≈ 10 min 15 s**.
+- **The provider-creation chain** against a backend that accepts TCP connections but never answers on HTTP (every probe stage — `GET /v1/models` → `GET /api/tags` → `GET /health` — burns the full `--backend-timeout`): up to 5 attempts × 3 × 120 s + 15 s of backoff = **1815 s ≈ 30 min 15 s**. This chain runs behind the creation guard, so concurrent requests waiting for it queue unboundedly behind it (the request-side `--request-deadline`, when set, is what fails them with 504 instead).
+- At the maximum `--retry-attempts 20` (allowed range is 1..=20), the same worst cases extend to **≈ 54 min** (call chain: 20 × 120 s + 843 s of backoff — the waits hit the 60 s clamp from the 7th wait onward) and **≈ 2 h 14 min** (creation chain: 20 × 360 s + 843 s).
+- A `/translate` request that must first CREATE the provider stacks both chains (≈ 40 min 30 s at defaults). A pure network black-hole (SYN dropped) fails each stage at the 5 s connect timeout instead, so these numbers apply to a backend that connects but never answers.
+
+`--backend-timeout 0` disables the per-call timeout entirely, making all of the above **unbounded** (the startup `WARNING` fires).
+
+### Graceful Shutdown
+
+On `SIGINT` (Ctrl+C) or `SIGTERM`, the server performs a **bounded graceful stop** rather than an abrupt exit: it stops accepting new connections, and in-flight requests are given a drain window to complete before the workers are force-dropped. The window is `min(--backend-timeout, 120)` seconds (roughly one in-flight backend call's budget); with `--backend-timeout 0` (no per-call timeout) it falls back to a fixed **30 s**. The effective window is printed at startup:
+
+```
+On SIGINT/SIGTERM: in-flight requests are given up to 120s to complete
+```
+
+The periodic model-availability rechecker is stopped promptly when shutdown begins.
+
+### Startup Warnings
+
+At startup LTEngine prints a `WARNING:` line to stdout (and the same warning as a `tracing` warn-level event) for risky configurations:
+
+| Warning | Trigger | Recommended mitigation |
+|---------|---------|------------------------|
+| `--request-deadline is 0 (disabled)` | `--request-deadline 0` (the default): requests waiting for a backend-call slot (`--max-parallel`) can wait **indefinitely** if the backend is slow or hung | Set `--request-deadline N` so stalled requests fail with 504 after N seconds |
+| `--backend-timeout is 0 (disabled)` | `--backend-timeout 0`: a single hung backend call holds its `--max-parallel` slot with no per-call timeout; combined with `--request-deadline 0` this can wedge the whole server | Keep the default (120 s) or any non-zero value |
+| `no --api-key is configured and the server binds <host>` | `--api-key` empty **and** `--host` is not `127.0.0.1` (the default host is `0.0.0.0`, so a default deployment warns) | Set `--api-key` or bind `127.0.0.1` for anything you expose |
 
 If the backend becomes unreachable during operation:
 - Translation requests will automatically retry with exponential backoff
@@ -262,30 +415,30 @@ All CLI options can also be configured via environment variables (with CLI argum
 | `--port` | `LTE_PORT` | Port to bind the server to | `5050` |
 | `--model` | `LTE_MODEL` | Model name to use (passed to the backend) | `gemma3-4b` |
 | `--backend-host` | `LTE_BACKEND_HOST` | Backend server address (host:port or full URL) | `localhost:11434` |
-| `--api-key` | `LTE_API_KEY` | Require this API key on incoming translation requests | *(none)* |
+| `--api-key` | `LTE_API_KEY` | Require this API key on incoming translation and detection requests (`/translate` and `/detect`; 403 when absent or wrong) | *(none)* |
 | `--backend-api-key` | `LTE_BACKEND_API_KEY` | API key to send to the external backend as Bearer token | *(none)* |
-| `--retry-attempts` | `LTE_RETRY_ATTEMPTS` | Max retry attempts for provider creation and translation | `5` |
+| `--retry-attempts` | `LTE_RETRY_ATTEMPTS` | Max retry attempts for provider creation and translation (bounded **1..=20**, rejected at startup outside the range; each backoff wait is clamped at 60 s) | `5` |
 | `--retry-delay` | `LTE_RETRY_DELAY` | Base delay in ms for exponential backoff | `1000` |
 | `--model-recheck-interval` | `LTE_MODEL_RECHECK_INTERVAL` | Seconds between periodic model availability rechecks (0 to disable) | `30` |
-| `--char-limit` | `LTE_CHAR_LIMIT` | Maximum total source text length, in characters (not bytes); requests exceeding this are rejected with 400 | `50000` |
+| `--char-limit` | `LTE_CHAR_LIMIT` | Maximum total source text length, in characters (not bytes); requests exceeding this are rejected with 400; must be >= 1 (rejected at startup) | `50000` |
 | `--chunk-size` | `LTE_CHUNK_SIZE` | Maximum size, in characters, of individual translation chunks; text longer than this is chunked; must be >= 256 (rejected at startup) | `5000` |
 | `--max-parallel` | `LTE_MAX_PARALLEL` | Maximum concurrent backend LLM calls **process-wide**: chunks of a long text, the texts of a batch `q`, detection calls (with `--llm-detect`), and translations from *different* requests all share this single bound | `2` |
-| `--batch-limit` | `LTE_BATCH_LIMIT` | Maximum number of strings accepted in JSON `q` arrays | `50` |
+| `--batch-limit` | `LTE_BATCH_LIMIT` | Maximum number of strings accepted in JSON `q` arrays; must be >= 1 (rejected at startup) | `50` |
 | `--translation-syntax` | `LTE_TRANSLATION_SYNTAX` | Prompt format sent to the backend: `default` or `index-translate` (bilibili Index-Translate model family) | `default` |
-| `--request-deadline` | `LTE_REQUEST_DEADLINE` | Total wall-clock budget in seconds for one `/translate` request (0 = disabled); when the deadline elapses the request fails with 504 Gateway Timeout | `0` |
+| `--request-deadline` | `LTE_REQUEST_DEADLINE` | Total wall-clock budget in seconds for one `/translate` **or** `/detect` request (on `/translate` this covers the language-detection and translation phases together; on `/detect` it bounds the detection round-trips) (0 = disabled); on expiry the request fails with 504 Gateway Timeout: `Request timed out after {N}s waiting on the translation backend (or 'detection backend' for /detect) (see --request-deadline); try a smaller payload or a faster backend` (N = the configured deadline) | `0` |
 | `--backend-timeout` | `LTE_BACKEND_TIMEOUT` | Per-call timeout in seconds for backend HTTP requests (chat completions, model listing, ping); 0 disables the per-call timeout (a hung backend call can then hold its `--max-parallel` slot for an unbounded time) | `120` |
-| `--llm-detect` | `LTE_LLM_DETECT` | Use the LLM backend for language detection instead of the local Whatlang heuristic; detection round-trips share the `--max-parallel` bound | *(off)* |
+| `--llm-detect` | `LTE_LLM_DETECT` | Use the LLM backend for language detection instead of the local Whatlang heuristic; detection round-trips share the `--max-parallel` bound. Results then carry a `detector` field: `"llm"` (the LLM's answer parsed) or `"llm-fallback"` (the LLM path failed — provider error, unparseable or truncated answer — and whatlang produced the result); the field is absent in default mode, so the response shape is unchanged there (see Auto Detect Language) | *(off)* |
 | `--disable-cleanup` | `LTE_DISABLE_CLEANUP` | Skip the post-processing cleanup step (whitespace/paragraph reformatting of backend output); the raw backend text is returned | *(off)* |
 
 > **Logging:** server-side events are emitted via `tracing` to stderr. Set `RUST_LOG` to adjust verbosity (default: `info` for ltengine events with actix worker chatter silenced; e.g. `RUST_LOG=debug` reveals per-attempt retry/backoff chatter and cleanup details).
 
 > **Note:** in `index-translate` syntax the server assembles the Chinese instruction scaffold from the raw `q` plus the `inst_trans_*` fields. For such requests, `--char-limit` and `--chunk-size` are checked against the **assembled prompt** (scaffold + text); requests that don't fit in a single chunk are rejected with 400 before any backend call.
 >
-> **Note:** batch `q` arrays are translated concurrently (bounded by `--max-parallel`), and `translatedText[i]` always corresponds to `q[i]`. If any text fails, no new backend call is issued for texts not yet started and the request fails with the first error (in input order). A single text may produce at most **2048 chunks** (backend translation calls) per request regardless of `--char-limit`; a text that would exceed this is rejected with 400 before any backend call, so a misconfigured `--char-limit` × `--chunk-size` combination cannot fan one request out into unbounded round-trips.
+> **Note:** batch `q` arrays are translated concurrently (bounded by `--max-parallel`), and `translatedText[i]` always corresponds to `q[i]`. If any text fails, no new backend call is issued for texts not yet started — the request's stop flag is re-checked at the budget-permit choke point inside the provider manager (right after acquiring a `--max-parallel` slot, and after every retry backoff), so not-yet-started texts drain at the permit without dispatching backend calls — and the request fails with the first error (in input order). A single text may produce at most **2048 chunks** (backend translation calls) per request regardless of `--char-limit`; a text that would exceed this is rejected with 400 before any backend call, so a misconfigured `--char-limit` × `--chunk-size` combination cannot fan one request out into unbounded round-trips.
 >
-> **Note:** `--max-parallel` is a *process-wide* bound on concurrent backend calls — K concurrent requests share the same semaphore, so the backend is never driven beyond `--max-parallel` simultaneous round-trips regardless of request count.
+> **Note:** `--max-parallel` is a *process-wide* bound on concurrent backend calls — K concurrent requests share the same semaphore, so the backend is never driven beyond `--max-parallel` simultaneous round-trips regardless of request count. The budget is per server process: running N replicas against one backend multiplies the total in-flight backend calls by N× (each replica holds its own semaphore, so a shared backend can be driven up to N× the configured bound).
 >
-> **Note:** when `--request-deadline` is 0 (the default), requests waiting for a process-wide budget slot can wait without bound if the backend is slow or hung: with a hung backend, one in-flight call can hold a slot up to `--backend-timeout` seconds, times `--retry-attempts` (permits are held only during in-flight calls — provider creation and backoff waits do not hold a slot). For deployments exposed without `--api-key`, set a non-zero `--request-deadline` so queued requests fail with 504 instead of waiting indefinitely.
+> **Note:** budget permits are held only during in-flight calls — provider creation and backoff waits do not hold a slot — so with `--request-deadline 0` (the default), a request queued behind a slow or hung backend can wait unboundedly (one in-flight call can hold a slot up to `--backend-timeout` seconds, times `--retry-attempts`). See [Startup Warnings](#startup-warnings) for the mitigation (a non-zero `--request-deadline` fails queued requests with 504).
 
 ### Environment Variables Example
 
@@ -335,12 +488,18 @@ Dataset files are JSON arrays of translation pairs:
 [
   {
     "source": "Hello, world!",
-    "target": "¡Hola, mundo!",
-    "source_lang": "en",
-    "target_lang": "es"
+    "reference": "¡Hola, mundo!",
+    "source_language": "en",
+    "target_language": "es"
   }
 ]
 ```
+
+Field names are exact: the item must carry `source`, `reference`,
+`source_language`, and `target_language` (any other name fails to parse
+at benchmark startup).
+
+### Client bindings
 
 You can use the LTEngine API using the following bindings (they work due to API compatibility with the original LibreTranslate project):
 
@@ -388,6 +547,9 @@ You can use the LTEngine API using the following bindings (they work due to API 
    `render.h.js`, serve that instead of the in-DOM template, verify the
    page under `script-src 'self'` only, then tighten
    `CSP_HEADER` in `src/static_handler.rs` and its test.
+ - [ ] Replace the EOL vendored frontend libraries (Vue 2.6.14 → Vue 3;
+   Materialize 1.0.0 → a maintained CSS framework) — see
+   "[Vendored frontend libraries: accepted risks](#vendored-frontend-libraries-accepted-risks)".
  - [ ] Your ideas? We welcome contributions.
 
 ## Contributing

@@ -262,3 +262,50 @@ fn test_is_content_free() {
     assert!(!is_content_free("a"));
     assert!(!is_content_free("。a"));
 }
+
+// ---------------------------------------------------------------------------
+// cleanup_output: the U+2066–U+206F range (P2-4: never exercised).
+// The existing `cleanup_output` unit tests cover the U+202A–U+202E
+// arm (via U+202A/U+202C) but never the U+2066–U+2069 "alternate
+// directional-override block" (LRI/RLI/FSI/PDI) or the
+// U+206A–U+206F "other Unicode controls" arm — per the documented
+// semantics (cleanup module docs: both ranges are stripped), every
+// code point U+2066..=U+206F must be removed from LLM output while
+// the surrounding visible text survives.
+// ---------------------------------------------------------------------------
+
+/// P2-4: every code point U+2066..=U+206F embedded in text is stripped
+/// by `cleanup_output` while the visible text survives — the 10 code
+/// points are LRI/RLI/FSI/PDI (U+2066–U+2069, the "alternate
+/// directional-override block") plus the U+206A–U+206F
+/// "other Unicode controls" range.
+#[test]
+fn test_cleanup_output_strips_entire_u2066_to_u206f_range() {
+    use crate::cleanup::cleanup_output;
+
+    // The documented shape: one of each code point, embedded in text.
+    let input = "Hello\u{2066}world\u{2067}\u{2068}\u{2069}\u{206A}\u{206B}\u{206C}\u{206D}\u{206E}\u{206F}!";
+    let result = cleanup_output(input);
+    assert_eq!(
+        result.cleaned, "Helloworld!",
+        "all 10 invisible code points must be removed while the visible text survives"
+    );
+    assert_eq!(
+        result.removed, 10,
+        "exactly the 10 code points U+2066..=U+206F are removed"
+    );
+    assert_eq!(result.replaced, 0, "stripping is removal, not replacement");
+
+    // Individually: no single code point in the range may survive
+    // cleanup — guards against a silently narrowed match arm (e.g. an
+    // edit that keeps only U+2066..=U+2069 or only U+206A..=U+206F).
+    for cp in 0x2066u32..=0x206F {
+        let ch = char::from_u32(cp).expect("U+2066..=U+206F are valid scalar values");
+        let result = cleanup_output(&format!("a{ch}b"));
+        assert_eq!(result.cleaned, "ab", "U+{cp:04X} must be stripped");
+        assert_eq!(
+            result.removed, 1,
+            "U+{cp:04X} counts as exactly one removal"
+        );
+    }
+}

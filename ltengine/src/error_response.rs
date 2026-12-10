@@ -10,13 +10,31 @@ use serde::Serialize;
 use serde_json::to_string_pretty;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
+/// A JSON wire error (`{"error": "..."}` body plus HTTP status) — the
+/// response shape of every non-2xx endpoint answer.
+///
+/// Implements [`ResponseError`] so handlers can return it directly.
+/// The [`Display`] impl is NOT dead API: `ResponseError` declares
+/// `Display` as a supertrait bound, so the impl is required for
+/// compilation even though nothing in the crate formats an
+/// `ErrorResponse` directly (see the impl for the details).
 #[derive(Debug, Serialize)]
 pub struct ErrorResponse {
+    /// The client-facing error message (deliberately generic —
+    /// server-side detail stays in the server log, not the wire).
     pub error: String,
+    /// The HTTP status code to answer with.
     pub status: u16,
 }
 
 impl Display for ErrorResponse {
+    /// Required by `ResponseError`'s `Display` supertrait bound
+    /// (actix-web: `pub trait ResponseError: fmt::Debug + fmt::Display`).
+    /// Nothing in the crate calls it — actix renders the JSON body
+    /// through `ResponseError::error_response` — but deleting the impl
+    /// breaks compilation of `impl ResponseError` below. Renders the
+    /// pretty-serialized JSON body in case a future consumer (logging,
+    /// error aggregation) does.
     fn fmt(&self, f: &mut Formatter) -> FmtResult {
         write!(f, "{}", to_string_pretty(self).unwrap())
     }

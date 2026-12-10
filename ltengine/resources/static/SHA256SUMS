@@ -1,0 +1,28 @@
+# Vendored third-party assets — integrity pin (no checksums were kept
+# before; any silent substitution of these files would have gone
+# undetected). The pin now covers the vendored JS libraries, the
+# vendored CSS files (Materialize, Material Icons, Prism), the Material
+# Icons fonts, and favicon.ico. css/main.css is deliberately unpinned:
+# it is project-authored, not vendored, and legitimately changes with
+# every edit.
+# Provenance (versions read from the files' own headers/comments):
+#   js/vue2.js            Vue.js v2.6.14, MIT (file-header banner)
+#   js/materialize.min.js Materialize v1.0.0, MIT (file-header banner)
+#   js/prism.min.js       Prism single-file build (core + markup/css/clike/
+#                         javascript + file-highlight plugin) built from
+#                         PrismJS/prism master source — newer than the
+#                         latest tagged release 1.29.0, whose version the
+#                         file does not carry; the checksum IS the pin.
+# `sha256sum -c SHA256SUMS` from this directory verifies all 11 entries
+# (this `#` comment block is ignored by sha256sum -c).
+9174c425c445377df4562ad9165ea08fdf9433a808296d7de5f619791df10e17  js/vue2.js
+53f7070cc4c81c278c72f7a106fd71434e766cf49b26d6ee8b0e1003d7132b3d  js/materialize.min.js
+278fb5646ba59a507a146a5cc05c0e63579213e5250ff74f138f0dd2784a0c0a  js/prism.min.js
+3b079a3ff21ceabb15fa5cac7f24b887e2cceac470b8eddeb9361fafa335db88  css/materialize.min.css
+9392e54ef2ff8145c0ebfe7a02da6c4f01c31ad8073deba101c3b6cffeb87f6a  css/material-icons.css
+928e23e6b9fcef82c5f1d1f05b6f7fc5a6e187c60195e59fbf16fc9d071ee057  css/prism.min.css
+8c998b4a9c0acbb9fe5dd572c206a5a33fdd5ca2b58db87fc3b893beac85068d  fonts/MaterialIcons-Regular.eot
+b7f4a3ab562048f28dd1fa691601bc43363a61d0f876d16d8316c52e4f32d696  fonts/MaterialIcons-Regular.ttf
+c4a1baec300d09e03a8380b85918267ee80faae8e00c6c56b48e2e74b1d9b38d  fonts/MaterialIcons-Regular.woff
+a87d66c91b2e7dc5530aef76c03bd6a3d25ea5826110bf4803b561b811cc8726  fonts/MaterialIcons-Regular.woff2
+0179e240e098626ec62af60c52cf689a0ad1b9a6f7b7af8f0c7127de83a0ccb0  favicon.ico

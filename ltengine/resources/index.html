@@ -10,7 +10,6 @@
 
 	<link rel="shortcut icon" href="/static/favicon.ico">
 
-	<link rel="preload" href="/static/icon.svg" as="image" />
 	<link rel="preload" href="/static/js/vue2.js" as="script">
 	<link rel="preload" href="/static/js/materialize.min.js" as="script">
 	<link rel="preload" href="/static/js/prism.min.js" as="script">
@@ -19,15 +18,14 @@
 	<link rel="preload" href="/static/css/materialize.min.css" as="style"/>
 	<link rel="preload" href="/static/css/material-icons.css" as="style"/>
 	<link rel="preload" href="/static/css/prism.min.css" as="style"/>
-	<link rel="preload" href="/static/css/main.css?v=1.7.2" as="style"/>
+	<link rel="preload" href="/static/css/main.css" as="style"/>
 
-	<script src="/static/js/vue2.js"></script>
+	<script src="/static/js/vue2.js" defer></script>
 	
-	<!-- Compiled and minified CSS -->
 	<link rel="stylesheet" href="/static/css/materialize.min.css">
 	<link rel="stylesheet" href="/static/css/material-icons.css" />
 	<link rel="stylesheet" href="/static/css/prism.min.css" />
-	<link rel="stylesheet" href="/static/css/main.css?v=1.7.2" />
+	<link rel="stylesheet" href="/static/css/main.css" />
 
 	<meta name="color-scheme" content="light dark">
 </head>
@@ -38,7 +36,6 @@
 			<div class="nav-wrapper container">
 				<button data-target="nav-mobile" class="sidenav-trigger"><i class="material-icons">menu</i></button>
 				<a id="logo-container" href="/" class="brand-logo noline">
-					<!-- <img src="/static/icon.svg" alt="" class="logo"> -->
 					<span>LTEngine</span>
 				</a>
 				<ul id="nav" class="right hide-on-med-and-down top-nav position-relative">
@@ -275,9 +272,11 @@
 	     prism-config.js must run before prism.min.js (Prism reads
 	     window.Prism.manual once at load time), and inst-trans.js must
 	     load before app.js (app.js calls its constraint-line helpers).
-	     All five trailing scripts are `defer`red: they still execute in
-	     document order (after parsing, before DOMContentLoaded), so the
-	     order above holds and the scripts stop blocking first paint. -->
+	     vue2.js (in <head>) plus all five trailing scripts are
+	     `defer`red — six deferred scripts total: they still execute in
+	     document order (after parsing, before DOMContentLoaded), so
+	     vue2.js runs before app.js (Vue is defined when it runs), the
+	     order above holds, and no script blocks first paint. -->
 	<script src="/static/prism-config.js" defer></script>
 	<script src="/static/inst-trans.js" defer></script>
 	<script src="/static/js/prism.min.js" defer></script>

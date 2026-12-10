@@ -11,6 +11,8 @@ mod benchmark;
 mod chunking;
 mod cleanup;
 mod cli;
+mod config;
+mod deadline;
 mod detect;
 mod detection;
 mod endpoints;
@@ -19,6 +21,7 @@ mod languages;
 mod postprocess;
 mod prompt;
 mod request;
+mod response;
 mod static_handler;
 mod translate;
 
@@ -50,12 +53,20 @@ async fn main() -> std::io::Result<()> {
 
     let args = Arc::new(Args::parse());
 
-    let provider_manager = create_provider_manager(&args).await;
+    // Build the manager WITHOUT awaiting the initial backend probe; the
+    // probe is started per mode below (background task in server mode,
+    // awaited synchronously in benchmark mode).
+    let provider_manager = create_provider_manager(&args);
 
     // If benchmark mode, run and exit
     if let Some(ref mode) = args.benchmark {
         #[cfg(feature = "benchmark")]
         {
+            // Benchmarks require an initialized provider (a benchmark
+            // implies a working backend), so wait for initialization
+            // synchronously here instead of warming it up in the
+            // background.
+            provider_manager.initialize().await;
             crate::benchmark::run_benchmark(&args, mode, &provider_manager).await;
         }
         #[cfg(not(feature = "benchmark"))]
@@ -64,6 +75,19 @@ async fn main() -> std::io::Result<()> {
         }
         return Ok(());
     }
+
+    // Server mode: warm up the provider as a fire-and-forget background
+    // task so the HTTP bind is NOT gated on backend reachability. Until
+    // initialization completes, /health/backend reports "not
+    // initialized" (503) and translation requests fall back to
+    // on-first-use provider creation. `initialize()` logs both the
+    // success and the failure case itself.
+    tokio::spawn({
+        let provider_manager = provider_manager.clone();
+        async move {
+            provider_manager.initialize().await;
+        }
+    });
 
     run_server(args, provider_manager).await
 }

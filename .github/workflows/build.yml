@@ -78,6 +78,12 @@ jobs:
         working-directory: smoke
         run: npm ci --no-fund
 
+      - name: Run benchmark-report DOM test
+        # File-based DOM regression test for the benchmark report's
+        # expandable rows (the template's actual <script> portion, run in
+        # jsdom) — needs no server, so it runs before the smoke run.
+        run: node smoke/benchmark-report.dom.js
+
       - name: Run browser smoke
         run: |
           source "$HOME/.cargo/env"
@@ -106,10 +112,32 @@ jobs:
           source "$HOME/.cargo/env"
           cargo fmt -- --check
 
-      - name: Clippy (pedantic)
+      - name: Clippy (-D warnings)
         run: |
           source "$HOME/.cargo/env"
           cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: JS style check (Prettier — handwritten files only)
+        # Explicit file list (mirrors the Makefile's lint-js target):
+        # vendored/minified files under static/js/ must NEVER be
+        # formatted. Config: .prettierrc.json at the repo root.
+        run: >
+          npx --yes prettier@3.10.2 --check
+          ltengine/resources/static/app.js
+          ltengine/resources/static/inst-trans.js
+          ltengine/resources/static/prism-config.js
+          ltengine/resources/static/inst-trans.test.js
+          smoke/benchmark-report.dom.js
+          smoke/frontend.smoke.js
+
+      - name: Vendored asset checksums (SHA256SUMS)
+        working-directory: ltengine/resources/static
+        run: sha256sum -c SHA256SUMS
 
   build-and-test:
     name: Build and Test

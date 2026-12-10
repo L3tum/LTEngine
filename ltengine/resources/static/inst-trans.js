@@ -27,9 +27,14 @@
  * @returns {string[]} constraint lines (empty array when nothing to send)
  */
 function instTransConstraintLines(text) {
-    return String(text || "").split("\n")
-        .map(function (line) { return line.trim(); })
-        .filter(function (line) { return line !== ""; });
+    return String(text || '')
+        .split('\n')
+        .map(function (line) {
+            return line.trim();
+        })
+        .filter(function (line) {
+            return line !== '';
+        });
 }
 
 /**
@@ -51,13 +56,13 @@ function instTransRequestFields(hard, soft, genre) {
     var hardLines = instTransConstraintLines(hard);
     var softLines = instTransConstraintLines(soft);
     if (hardLines.length > 0) {
-        fields.hard = hardLines.join("\n");
+        fields.hard = hardLines.join('\n');
     }
     if (softLines.length > 0) {
-        fields.soft = softLines.join("\n");
+        fields.soft = softLines.join('\n');
     }
-    var genreValue = String(genre || "").trim();
-    if (genreValue !== "" && (hardLines.length > 0 || softLines.length > 0)) {
+    var genreValue = String(genre || '').trim();
+    if (genreValue !== '' && (hardLines.length > 0 || softLines.length > 0)) {
         fields.genre = genreValue;
     }
     return fields;
@@ -65,7 +70,7 @@ function instTransRequestFields(hard, soft, genre) {
 
 // Node (for inst-trans.test.js); in the browser the top-level declarations
 // above are already globals used by app.js.
-if (typeof module !== "undefined" && module.exports) {
+if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         instTransConstraintLines: instTransConstraintLines,
         instTransRequestFields: instTransRequestFields
