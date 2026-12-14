@@ -94,7 +94,13 @@ impl TranslateError {
 /// server-side details that belong in the server log (the backend layer
 /// logs each failure exactly once at its own layer — this mapper adds no
 /// log line of its own), not in API responses.
-fn map_translation_error(e: &BackendError) -> ErrorResponse {
+///
+/// `pub(crate)` rather than private: the web benchmark endpoint
+/// (`crate::benchmark_endpoint`) reuses exactly this mapping for the
+/// typed backend error an `ItemErrorPolicy::Abort`-style run
+/// returns — keeping the wire status/message identical to what
+/// `/translate` sends for the same failure.
+pub(crate) fn map_translation_error(e: &BackendError) -> ErrorResponse {
     let (msg, status) = match e {
         BackendError::Http(status_code) => {
             let http_status = match *status_code {

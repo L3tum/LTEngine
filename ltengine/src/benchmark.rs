@@ -1,6 +1,18 @@
 //! Benchmark module for evaluating translation accuracy and detection confidence calibration.
 //!
 //! Uses the `bleuscore` crate for proper sentence-level BLEU with Moses-style tokenization.
+//!
+//! The run itself is [`run_benchmark_core`] — dataset parse, per-item
+//! detection + translation + scoring, summary aggregation — which
+//! prints nothing and takes its output channels as parameters. The CLI
+//! mode ([`run_benchmark`], `--benchmark`) feeds it the CLI-resolved
+//! dataset with the [`ItemErrorPolicy::Continue`] item-error policy and
+//! a stdout progress closure, then prints the ANSI-coloured text
+//! report and (Html mode) writes `benchmark_report.html`. The web
+//! endpoint (`crate::benchmark_endpoint`) feeds it the embedded
+//! dataset with [`ItemErrorPolicy::Abort`] and a `tracing` progress
+//! closure, then serves [`render_html_report`]'s output as its 200
+//! response body.
 
 use crate::backend::{BackendError, ProviderManager};
 use crate::cli::{Args, BenchmarkMode};
@@ -82,50 +94,126 @@ pub(crate) fn benchmark_prompt(
     pb.build(text)
 }
 
-/// Embedded default benchmark dataset (shipped inside the binary).
-const DEFAULT_DATASET: &str = include_str!("../benchmark_dataset.json");
+/// The embedded default benchmark dataset (shipped inside the binary)
+/// — the web endpoint's ONLY dataset source
+/// (`crate::benchmark_endpoint` feeds [`run_benchmark_core`] this).
+/// The CLI's `--dataset` file path is never reachable from HTTP,
+/// which would otherwise be an arbitrary-file-read primitive.
+pub(crate) const DEFAULT_DATASET: &str = include_str!("../benchmark_dataset.json");
 
 /// Embedded HTML report template (shipped inside the binary).
 const HTML_TEMPLATE: &str = include_str!("benchmark_report_template.html");
 
-/// Run benchmark and produce either a text report or an HTML file.
-pub(crate) async fn run_benchmark(
-    args: &Args,
-    benchmark_mode: &BenchmarkMode,
-    provider_manager: &Arc<ProviderManager>,
-) {
-    // User-supplied dataset I/O errors are reported to stderr and end the run cleanly — user input is not an invariant.
-    let dataset = match &args.dataset {
-        Some(path) => match std::fs::read_to_string(path) {
-            Ok(dataset) => dataset,
-            Err(e) => {
-                eprintln!("Failed to read dataset file '{}': {}", path, e);
-                return;
-            }
-        },
-        None => DEFAULT_DATASET.to_string(),
-    };
+/// How an item-level backend failure is handled during a
+/// [`run_benchmark_core`] run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ItemErrorPolicy {
+    /// CLI behavior: record `[Error: <message>]` in the item's row (and
+    /// score it at the near-zero BLEU that implies) and keep running
+    /// the rest of the dataset.
+    Continue,
+    /// Web path: abort the whole run on the FIRST item's backend
+    /// failure, returning [`BenchmarkRunError::ItemFailed`] with the
+    /// typed error so the endpoint can map it to its own wire error
+    /// (a partial HTML report for a run that failed mid-way would be
+    /// misleading).
+    Abort,
+}
 
-    let items: Vec<BenchmarkItem> = match serde_json::from_str(&dataset) {
-        Ok(items) => items,
-        Err(e) => {
-            eprintln!("Failed to parse dataset JSON: {e}");
-            return;
-        }
-    };
+/// Failure of [`run_benchmark_core`] (as opposed to an item-level
+/// failure, which [`ItemErrorPolicy`] decides how to treat).
+#[derive(Debug)]
+pub(crate) enum BenchmarkRunError {
+    /// The dataset JSON failed to parse (carries serde's message).
+    DatasetParse(String),
+    /// The dataset parsed but contains zero items.
+    EmptyDataset,
+    /// An item's backend round-trip failed under
+    /// [`ItemErrorPolicy::Abort`].
+    ItemFailed {
+        /// Zero-based index of the failing item in the dataset.
+        index: usize,
+        /// The typed backend error — carried verbatim so the caller
+        /// maps it to its own wire status/message via
+        /// `crate::translate::map_translation_error` (the CLI wrapper
+        /// never sees this variant: its Continue policy records the
+        /// failure in the row instead).
+        error: BackendError,
+    },
+}
+
+/// The outcome of a completed benchmark run: per-item results plus the
+/// summary aggregates the text report and the HTML renderer consume.
+///
+/// Fields are module-private: the only consumers outside
+/// [`run_benchmark_core`] are [`run_benchmark`] and [`render_html_report`],
+/// both in this module.
+pub(crate) struct BenchmarkRun {
+    /// Per-item results, in dataset order. In every successful run
+    /// this is the whole dataset — the Abort policy ends the run in
+    /// `Err` on the first item failure (no `BenchmarkRun` exists), and
+    /// the Continue policy gives every item a result row — so
+    /// `results.len()` is the item count.
+    results: Vec<ItemResult>,
+    /// Whether LLM detection was enabled for this run.
+    use_llm_detect: bool,
+    /// Mean BLEU across all items.
+    bleu_avg: f64,
+    /// Items whose translation is an exact match of the reference.
+    exact_count: usize,
+    /// `exact_count / results.len()`.
+    exact_rate: f64,
+    /// Items whose whatlang detection was correct.
+    whatlang_correct: usize,
+    /// `whatlang_correct / results.len()`.
+    whatlang_acc: f64,
+    /// Mean squared confidence error (Brier score) across all
+    /// items' whatlang detections.
+    whatlang_brier: f64,
+    /// Pre-formatted LLM-detection stats line (empty when LLM
+    /// detection is disabled).
+    llm_stats: String,
+}
+
+/// The progress-callback signature of [`run_benchmark_core`] (named
+/// instead of spelled out inline because the closure type trips
+/// clippy's `type_complexity` check). Called once per completed item —
+/// `(done, total, source_lang, target_lang, llm_detection,
+/// whatlang_detection)` — after that item's backend round-trips and
+/// scoring have finished.
+pub(crate) type ProgressCallback<'a> =
+    dyn Fn(usize, usize, &str, &str, Option<(&str, i32)>, (&str, i32)) + 'a;
+
+/// Run the benchmark core: parse the dataset, run each item through
+/// detection + translation + scoring, and aggregate the summary
+/// statistics. Prints NOTHING — output channels are injected:
+/// `progress` is called once per completed item (after that item's
+/// backend round-trips and scoring have finished), so the CLI wrapper
+/// keeps its live stdout progress line while the web endpoint emits a
+/// `tracing::info!` per item instead.
+///
+/// Item-level backend failures are handled per the `item_error_policy`
+/// argument (see [`ItemErrorPolicy`]).
+pub(crate) async fn run_benchmark_core(
+    dataset: &str,
+    llm_detect: bool,
+    syntax: TranslationSyntax,
+    provider_manager: &Arc<ProviderManager>,
+    item_error_policy: ItemErrorPolicy,
+    progress: &ProgressCallback<'_>,
+) -> Result<BenchmarkRun, BenchmarkRunError> {
+    let items: Vec<BenchmarkItem> = serde_json::from_str(dataset)
+        .map_err(|e| BenchmarkRunError::DatasetParse(e.to_string()))?;
 
     // An empty dataset would divide by zero in the summary statistics
     // (BLEU/exact/accuracy averages) and print a full report of NaNs —
     // reject it up front instead.
     if items.is_empty() {
-        println!("Benchmark dataset contains no items — nothing to score.");
-        return;
+        return Err(BenchmarkRunError::EmptyDataset);
     }
 
-    let use_llm_detect = args.llm_detect;
-    let mut results = Vec::new();
     let total = items.len();
-    let is_terminal = std::io::stdout().is_terminal();
+    let mut results = Vec::new();
 
     for (i, item) in items.iter().enumerate() {
         let gt_lang =
@@ -138,10 +226,10 @@ pub(crate) async fn run_benchmark(
         // OWN fresh stop flag: the benchmark loop is serial per-item
         // (no siblings to coordinate with), so the flag is never raised
         // or observed — behavior is identical to passing no signal.
-        let llm_det = if use_llm_detect {
+        let llm_det = if llm_detect {
             let detector = crate::detection::LlmDetector::new(
                 provider_manager.clone(),
-                args.translation_syntax,
+                syntax,
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),
             );
             let det = detector.detect(&item.source).await;
@@ -169,12 +257,12 @@ pub(crate) async fn run_benchmark(
         // Translation prompt: the item's source language is known ground
         // truth and is set explicitly (see benchmark_prompt).
         let translation_prompt = benchmark_prompt(
-            args.translation_syntax,
+            syntax,
             &item.source_language,
             &item.target_language,
             &item.source,
         );
-        let translated = provider_manager
+        let translated = match provider_manager
             // No pipeline stop signal at this site: benchmark
             // round-trips are serial per-item (no siblings to
             // coordinate with), so the manager's stop-signal re-checks
@@ -182,7 +270,7 @@ pub(crate) async fn run_benchmark(
             .translate(&translation_prompt, None)
             .await
             .and_then(|result| {
-                if args.translation_syntax.strips_thinking_block() {
+                if syntax.strips_thinking_block() {
                     // Thinking-strip choke point (StrippedResponse::payload):
                     // an opening tag without a closing tag means a truncated
                     // response — count it as an error for scoring.
@@ -197,8 +285,15 @@ pub(crate) async fn run_benchmark(
                 } else {
                     Ok(result.text)
                 }
-            })
-            .unwrap_or_else(|e| format!("[Error: {}]", e));
+            }) {
+            Ok(text) => text,
+            Err(e) => match item_error_policy {
+                ItemErrorPolicy::Continue => format!("[Error: {}]", e),
+                ItemErrorPolicy::Abort => {
+                    return Err(BenchmarkRunError::ItemFailed { index: i, error: e });
+                }
+            },
+        };
 
         // Compute sentence-level BLEU with proper tokenization via bleuscore
         let references: Vec<Vec<String>> = vec![vec![item.reference.clone()]];
@@ -213,39 +308,16 @@ pub(crate) async fn run_benchmark(
         let bleu = res.bleu;
         let exact_match = translated.trim() == item.reference.trim();
 
-        // Show progress line (overwrite previous if interactive)
-        let progress = if use_llm_detect {
-            let llm_det_str = llm_det.as_ref().map_or_else(String::new, |d| {
-                format!(" ({} {}%)", d.detected, d.confidence)
-            });
-            format!(
-                "Processing {}/{}: {} → {} [LLM: {} | Whatlang: {} {}%]  ",
-                i + 1,
-                total,
-                item.source_language,
-                item.target_language,
-                llm_det_str,
-                whatlang_det.detected,
-                whatlang_det.confidence
-            )
-        } else {
-            format!(
-                "Processing {}/{}: {} → {} [Detected: {} {}%]  ",
-                i + 1,
-                total,
-                item.source_language,
-                item.target_language,
-                whatlang_det.detected,
-                whatlang_det.confidence
-            )
-        };
-        if is_terminal {
-            print!("\r\033[K");
-            print!("{}", progress);
-            std::io::stdout().flush().ok();
-        } else {
-            println!("{}", progress);
-        }
+        progress(
+            i + 1,
+            total,
+            &item.source_language,
+            &item.target_language,
+            llm_det
+                .as_ref()
+                .map(|d| (d.detected.as_str(), d.confidence)),
+            (whatlang_det.detected.as_str(), whatlang_det.confidence),
+        );
 
         results.push(ItemResult {
             idx: i + 1,
@@ -258,11 +330,6 @@ pub(crate) async fn run_benchmark(
             reference: item.reference.clone(),
             translated: translated.clone(),
         });
-    }
-
-    // Move past the progress line
-    if is_terminal {
-        println!(); // newline after the progress line
     }
 
     // Compute summary statistics once (used for both text output and HTML report).
@@ -291,7 +358,7 @@ pub(crate) async fn run_benchmark(
         .sum::<f64>()
         / scored as f64;
 
-    let llm_stats = if use_llm_detect {
+    let llm_stats = if llm_detect {
         let llm_correct = results
             .iter()
             .filter(|r| r.llm_detection.as_ref().is_some_and(|d| d.correct))
@@ -318,7 +385,111 @@ pub(crate) async fn run_benchmark(
         String::new()
     };
 
+    Ok(BenchmarkRun {
+        results,
+        use_llm_detect: llm_detect,
+        bleu_avg,
+        exact_count,
+        exact_rate,
+        whatlang_correct,
+        whatlang_acc,
+        whatlang_brier,
+        llm_stats,
+    })
+}
+
+/// Run the CLI benchmark (the `--benchmark` mode): resolve the dataset
+/// (the CLI `--dataset` file or the embedded default), run
+/// [`run_benchmark_core`] with the [`ItemErrorPolicy::Continue`]
+/// item-error policy and a stdout progress closure, print the
+/// ANSI-coloured text report, and (in Html mode) write
+/// `benchmark_report.html` to the current working directory.
+pub(crate) async fn run_benchmark(
+    args: &Args,
+    benchmark_mode: &BenchmarkMode,
+    provider_manager: &Arc<ProviderManager>,
+) {
+    // User-supplied dataset I/O errors are reported to stderr and end the run cleanly — user input is not an invariant.
+    let dataset = match &args.dataset {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(dataset) => dataset,
+            Err(e) => {
+                eprintln!("Failed to read dataset file '{}': {}", path, e);
+                return;
+            }
+        },
+        None => DEFAULT_DATASET.to_string(),
+    };
+
+    // The live progress line overwrites itself on a TTY
+    // (`\r\033[K`); captured output (pipes, the CLI's own test harness)
+    // gets one line per item. `is_terminal` is computed once, before
+    // the loop.
+    let is_terminal = std::io::stdout().is_terminal();
+
+    let run = match run_benchmark_core(
+        &dataset,
+        args.llm_detect,
+        args.translation_syntax,
+        provider_manager,
+        ItemErrorPolicy::Continue,
+        &|done, total, source_language, target_language, llm, whatlang| {
+            let progress = if llm.is_some() {
+                let llm_det_str = llm.map_or_else(String::new, |(detected, confidence)| {
+                    format!(" ({detected} {confidence}%)")
+                });
+                format!(
+                    "Processing {done}/{total}: {source_language} → {target_language} [LLM: {llm_det_str} | Whatlang: {} {}%]  ",
+                    whatlang.0, whatlang.1
+                )
+            } else {
+                format!(
+                    "Processing {done}/{total}: {source_language} → {target_language} [Detected: {} {}%]  ",
+                    whatlang.0, whatlang.1
+                )
+            };
+            if is_terminal {
+                print!("\r\033[K");
+                print!("{progress}");
+                std::io::stdout().flush().ok();
+            } else {
+                println!("{progress}");
+            }
+        },
+    )
+    .await
+    {
+        Ok(run) => run,
+        Err(BenchmarkRunError::DatasetParse(e)) => {
+            eprintln!("Failed to parse dataset JSON: {e}");
+            return;
+        }
+        Err(BenchmarkRunError::EmptyDataset) => {
+            println!("Benchmark dataset contains no items — nothing to score.");
+            return;
+        }
+        // Unreachable under the Continue policy (item failures become
+        // "[Error: ...]" rows, never an Err).
+        Err(BenchmarkRunError::ItemFailed { .. }) => return,
+    };
+
+    // Move past the progress line
+    if is_terminal {
+        println!(); // newline after the progress line
+    }
+
     // Always print text output to CLI (progress + results table + summary + explanation)
+    let results = &run.results;
+    let use_llm_detect = run.use_llm_detect;
+    let total = run.results.len();
+    let bleu_avg = run.bleu_avg;
+    let exact_count = run.exact_count;
+    let exact_rate = run.exact_rate;
+    let whatlang_correct = run.whatlang_correct;
+    let whatlang_acc = run.whatlang_acc;
+    let whatlang_brier = run.whatlang_brier;
+    let llm_stats = &run.llm_stats;
+
     println!("=== Benchmark Results ===");
     let llm_header = if use_llm_detect {
         "Detected (LLM)"
@@ -330,7 +501,7 @@ pub(crate) async fn run_benchmark(
         "#", "Source Lang (GT)", llm_header, "Detected (Whatlang)", "Target", "BLEU", "Exact"
     );
 
-    for r in &results {
+    for r in results {
         let source_name = find_ground_truth_language(&r.source_lang).unwrap_or(&r.source_lang);
         let target_name = find_ground_truth_language(&r.target_lang).unwrap_or(&r.target_lang);
 
@@ -384,20 +555,14 @@ pub(crate) async fn run_benchmark(
 
     println!("\n=== Summary ===");
     println!(
-        "Translation: BLEU = {:.4}, Exact match rate = {:.1}% ({} / {})",
-        bleu_avg,
-        exact_rate * 100.0,
-        exact_count,
-        total
+        "Translation: BLEU = {bleu_avg:.4}, Exact match rate = {:.1}% ({exact_count} / {total})",
+        exact_rate * 100.0
     );
     println!(
-        "\nWhatlang Detection: accuracy = {:.1}% ({} / {}), Brier score = {:.4}",
-        whatlang_acc * 100.0,
-        whatlang_correct,
-        scored,
-        whatlang_brier
+        "\nWhatlang Detection: accuracy = {:.1}% ({whatlang_correct} / {total}), Brier score = {whatlang_brier:.4}",
+        whatlang_acc * 100.0
     );
-    println!("{}", llm_stats);
+    println!("{llm_stats}");
     // BLEU explanation
     println!(
         "\nBLEU score: 0 = no overlap with reference, 1 = perfect match. Score is based on n-gram precision (up to 4-grams) with shortest reference length and smoothing."
@@ -405,18 +570,13 @@ pub(crate) async fn run_benchmark(
 
     // If HTML mode, also generate the HTML report file
     if matches!(benchmark_mode, BenchmarkMode::Html) {
-        generate_html_report(
-            &results,
-            scored,
-            use_llm_detect,
-            bleu_avg,
-            exact_count,
-            exact_rate,
-            whatlang_correct,
-            whatlang_acc,
-            whatlang_brier,
-            &llm_stats,
-        );
+        let html = render_html_report(&run);
+        let filename = "benchmark_report.html";
+        if let Err(e) = std::fs::write(filename, &html) {
+            eprintln!("Failed to write HTML report: {e}");
+            return;
+        }
+        println!("HTML report generated: {}", filename);
     }
 }
 
@@ -494,28 +654,27 @@ pub(crate) fn escape_js_string(s: &str) -> String {
     out
 }
 
-/// Generate a self-contained HTML report using an embedded template.
-#[allow(clippy::too_many_arguments)] // single caller (run_benchmark); the parameters are the fixed set of pre-aggregated report values the template renderer consumes — bundling them into a struct would just add a type that is immediately destructured into the same arguments
-fn generate_html_report(
-    results: &[ItemResult],
-    total: usize,
-    use_llm_detect: bool,
-    bleu_avg: f64,
-    exact_count: usize,
-    exact_rate: f64,
-    whatlang_correct: usize,
-    whatlang_acc: f64,
-    whatlang_brier: f64,
-    llm_stats: &str,
-) {
-    let llm_acc = if use_llm_detect {
-        llm_stats.trim_start_matches('\n').trim().to_string()
+/// Render the self-contained HTML report for a completed benchmark
+/// run.
+///
+/// Pure string rendering over [`BenchmarkRun`] — no file I/O, no
+/// stdout: the CLI wrapper writes the returned string to
+/// `benchmark_report.html` in the current working directory, and the
+/// web endpoint (`crate::benchmark_endpoint`) serves it as its 200
+/// response body. Dynamic cells pass through [`escape_html`] /
+/// [`escape_js_string`] exactly as in the CLI-generated report, so a
+/// dataset value cannot terminate an element, an attribute, or the
+/// report's `<script>` block.
+pub(crate) fn render_html_report(run: &BenchmarkRun) -> String {
+    let llm_acc = if run.use_llm_detect {
+        run.llm_stats.trim_start_matches('\n').trim().to_string()
     } else {
         String::new()
     };
 
     // Build the table rows and data/labels for the chart
-    let rows = results
+    let rows = run
+        .results
         .iter()
         .map(|r| {
             let source_name =
@@ -596,12 +755,14 @@ fn generate_html_report(
             )
         })
         .collect::<String>();
-    let data = results
+    let data = run
+        .results
         .iter()
         .map(|r| format!("{:.4}", r.translation.bleu))
         .collect::<Vec<_>>()
         .join(",");
-    let labels = results
+    let labels = run
+        .results
         .iter()
         .map(|r| {
             let s = find_ground_truth_language(&r.source_lang).unwrap_or(&r.source_lang);
@@ -614,25 +775,22 @@ fn generate_html_report(
         .collect::<Vec<_>>()
         .join(",");
 
-    // Use manual string replacement with named placeholders
-    let html = HTML_TEMPLATE
-        .replace("{{bleu_avg}}", &format!("{:.4}", bleu_avg))
-        .replace("{{exact_rate}}", &format!("{:.1}%", exact_rate * 100.0))
-        .replace("{{exact_count}}", &exact_count.to_string())
-        .replace("{{total}}", &total.to_string())
-        .replace("{{whatlang_acc}}", &format!("{:.1}%", whatlang_acc * 100.0))
-        .replace("{{whatlang_correct}}", &whatlang_correct.to_string())
-        .replace("{{whatlang_brier}}", &format!("{:.4}", whatlang_brier))
+    // Use manual string replacement with named placeholders.
+    // `{{total}}` is the scored-row count (== `results.len()`),
+    // matching the CLI-generated report.
+    HTML_TEMPLATE
+        .replace("{{bleu_avg}}", &format!("{:.4}", run.bleu_avg))
+        .replace("{{exact_rate}}", &format!("{:.1}%", run.exact_rate * 100.0))
+        .replace("{{exact_count}}", &run.exact_count.to_string())
+        .replace("{{total}}", &run.results.len().to_string())
+        .replace(
+            "{{whatlang_acc}}",
+            &format!("{:.1}%", run.whatlang_acc * 100.0),
+        )
+        .replace("{{whatlang_correct}}", &run.whatlang_correct.to_string())
+        .replace("{{whatlang_brier}}", &format!("{:.4}", run.whatlang_brier))
         .replace("{__llm_stats__}", &llm_acc)
         .replace("{__data__}", &data)
         .replace("{__labels__}", &labels)
-        .replace("{__rows__}", &rows);
-
-    // Write to file
-    let filename = "benchmark_report.html";
-    if let Err(e) = std::fs::write(filename, &html) {
-        eprintln!("Failed to write HTML report: {e}");
-        return;
-    }
-    println!("HTML report generated: {}", filename);
+        .replace("{__rows__}", &rows)
 }

@@ -1,7 +1,9 @@
 //! Benchmark mode behavior: the ground-truth language lookup plus
 //! end-to-end execution against an injected mock provider
 //! (embedded-dataset parsing, per-item execution, empty-dataset
-//! rejection, HTML report generation).
+//! rejection, HTML report generation), plus the `POST /run_benchmark`
+//! web endpoint (gate polarity matrix, content-type dispatch,
+//! single-flight 409, fail-fast Abort-policy error mapping).
 //!
 //! `benchmark_prompt` prompt-assembly tests live in `tests/prompt.rs`
 //! (domain: prompt/scaffold assembly).
@@ -16,14 +18,19 @@
 //! reference-vs-prediction scoring pipeline renders for a perfect
 //! match.
 
-use super::support::{CallCountProvider, CountingDetectProvider, ThinkingOnlyProvider, test_args};
+use super::support::{
+    CallCountProvider, CountingDetectProvider, MockProvider, PermanentErrorProvider,
+    ThinkingOnlyProvider, test_args, test_server_config,
+};
 use crate::backend::{
     BackendError, ProviderConfig, ProviderFactory, ProviderManager, TranslateProvider,
     TranslationResult,
 };
 use crate::benchmark::{find_ground_truth_language, run_benchmark};
-use crate::cli::BenchmarkMode;
+use crate::benchmark_endpoint::{BENCHMARK_RUN_LOCK, run_benchmark_endpoint};
+use crate::cli::{Args, BenchmarkMode};
 use crate::prompt::Prompt;
+use actix_web::{App, web};
 use std::sync::{Arc, Mutex};
 
 /// Serialize all Html-mode benchmark runs: `run_benchmark` writes
@@ -712,4 +719,624 @@ fn test_escape_html_mixed_string_and_ampersand_first_ordering() {
 fn test_escape_html_does_not_escape_quotes() {
     assert_eq!(escape_js_string(r#"""#), r#"\""#);
     assert_eq!(escape_js_string("a\"b"), r#"a\"b"#);
+}
+
+// =====================================================================
+// POST /run_benchmark endpoint: the gate polarity matrix, the
+// form-urlencoded-only content-type dispatch, the single-flight 409,
+// and the fail-fast Abort-policy backend-failure mapping.
+// =====================================================================
+
+/// Serializes the endpoint tests that TOUCH the process-global
+/// `BENCHMARK_RUN_LOCK` state (they all run as sibling threads in the
+/// same process): the 409 test holds the lock while issuing its
+/// request, the success-path test holds it for the whole run duration,
+/// and the Abort-policy test needs it FREE — without this guard a
+/// sibling's hold can turn the Abort test's 403 assertion into a
+/// spurious 409 (same pattern as `ENV_LOCK` in tests/support.rs).
+///
+/// A tokio (async-aware) `Mutex` so the guard may be held across the
+/// POST's await without tripping `clippy::await_holding_lock` (the
+/// same treatment as `HTML_REPORT_LOCK` above).
+static BENCHMARK_ENDPOINT_TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// POST a form-urlencoded body to /run_benchmark on a mirrored app that
+/// registers ONLY the endpoint (the same app-data registrations the
+/// production `build_app` gives the handler). Returns (status, JSON
+/// error field) for error responses.
+async fn post_run_benchmark(
+    args: &Args,
+    provider_manager: Arc<ProviderManager>,
+    body: String,
+    content_type: &'static str,
+) -> (actix_web::http::StatusCode, Option<serde_json::Value>) {
+    let app = actix_web::test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(run_benchmark_endpoint),
+    )
+    .await;
+    let resp = actix_web::test::call_service(
+        &app,
+        actix_web::test::TestRequest::post()
+            .uri("/run_benchmark")
+            .insert_header(("Content-Type", content_type))
+            .set_payload(body)
+            .to_request(),
+    )
+    .await;
+    let status = resp.status();
+    let raw = actix_web::test::read_body(resp).await;
+    let json = serde_json::from_slice::<serde_json::Value>(&raw).ok();
+    (status, json)
+}
+
+/// Pins the feature-off build's 501 branch (the FIRST gate in the
+/// documented check order): a `--no-default-features` binary keeps the
+/// route registered (stable route table across feature combinations)
+/// but answers before any gate. The app below registers BOTH app-data
+/// items (the endpoint-only app the other endpoint tests build) because
+/// actix extracts the handler's arguments before the handler body runs
+/// — the feature-off short-circuit fires only AFTER extraction, so a
+/// missing registration would surface as actix's own 500 and mask the
+/// 501.
+///
+/// Compiles ONLY in feature-off builds (`cargo test
+/// --no-default-features`) and never runs under the default-features
+/// suite (the whole test is gated `#[cfg(not(feature = "benchmark"))]`).
+#[cfg(not(feature = "benchmark"))]
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_feature_off_build_answers_501() {
+    let args = test_args();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    let app = actix_web::test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(run_benchmark_endpoint),
+    )
+    .await;
+    let resp = actix_web::test::call_service(
+        &app,
+        actix_web::test::TestRequest::post()
+            .uri("/run_benchmark")
+            .insert_header(("Content-Type", "application/x-www-form-urlencoded"))
+            .set_payload("password=x")
+            .to_request(),
+    )
+    .await;
+
+    assert_eq!(
+        resp.status(),
+        501,
+        "a feature-off build must answer 501 (feature disabled), not run the benchmark"
+    );
+    let raw = actix_web::test::read_body(resp).await;
+    let json = serde_json::from_slice::<serde_json::Value>(&raw).ok();
+    assert_eq!(
+        json.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Benchmark feature not enabled. Rebuild with --features benchmark.".to_string()
+        )),
+        "the 501 must carry the feature-off message"
+    );
+}
+
+/// A server started WITHOUT `--benchmark-password` runs nothing: every
+/// submission (any password value, present or absent) gets the
+/// disabled-403 — the message must be byte-distinct from the
+/// wrong-password 403 so an operator can tell "not configured" from
+/// "wrong" (the two share HTTP 403 on purpose).
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_disabled_server_rejects_with_not_enabled() {
+    let args = test_args(); // benchmark_password: "" (disabled)
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    for body in ["password=", "password=anything", "source=en"] {
+        let (status, err) = post_run_benchmark(
+            &args,
+            provider_manager.clone(),
+            body.to_string(),
+            "application/x-www-form-urlencoded",
+        )
+        .await;
+        assert_eq!(status, 403, "disabled server must 403 on body {body:?}");
+        assert_eq!(
+            err.as_ref().and_then(|v| v.get("error")),
+            Some(&serde_json::Value::String(
+                "Benchmark is not enabled on this server".to_string()
+            )),
+            "disabled-server 403 body must be the not-enabled message"
+        );
+    }
+}
+
+/// With a password configured, an ABSENT `password` field and a WRONG
+/// value both get 403 `"Invalid benchmark password"` — byte-identical
+/// (polarity-sensitive: distinguishing them would leak which failure
+/// happened to the constant-time comparison's victim).
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_enabled_absent_or_wrong_password_is_403() {
+    let mut args = test_args();
+    args.benchmark_password = "correct-horse-battery-staple".to_string();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    // Absent field (the body carries only an unrelated field).
+    let (status, err) = post_run_benchmark(
+        &args,
+        provider_manager.clone(),
+        "source=en".to_string(),
+        "application/x-www-form-urlencoded",
+    )
+    .await;
+    assert_eq!(status, 403, "absent password must be a 403");
+    assert_eq!(
+        err.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Invalid benchmark password".to_string()
+        )),
+        "absent password must carry the fixed wrong-password message"
+    );
+
+    // Wrong value.
+    let (status, err) = post_run_benchmark(
+        &args,
+        provider_manager.clone(),
+        "password=wrong-password".to_string(),
+        "application/x-www-form-urlencoded",
+    )
+    .await;
+    assert_eq!(status, 403, "wrong password must be a 403");
+    assert_eq!(
+        err.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Invalid benchmark password".to_string()
+        )),
+        "wrong password must carry the SAME fixed message as the absent case"
+    );
+}
+
+/// The endpoint accepts ONLY `application/x-www-form-urlencoded` (the
+/// static form's content type): JSON, `text/plain`, and
+/// `multipart/form-data` all get 400 `"Unsupported content-type"` —
+/// checked before the disabled/password gates, so the same dispatch
+/// holds on a disabled server too.
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_rejects_non_form_content_types() {
+    let mut args = test_args();
+    args.benchmark_password = "correct-horse-battery-staple".to_string();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    let cases: [(&str, &str); 3] = [
+        (
+            r#"{"password":"correct-horse-battery-staple"}"#,
+            "application/json",
+        ),
+        ("password=correct-horse-battery-staple", "text/plain"),
+        (
+            "--b\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\ncorrect-horse-battery-staple\r\n--b--\r\n",
+            "multipart/form-data; boundary=b",
+        ),
+    ];
+    for (body, content_type) in cases {
+        let (status, err) = post_run_benchmark(
+            &args,
+            provider_manager.clone(),
+            body.to_string(),
+            content_type,
+        )
+        .await;
+        assert_eq!(status, 400, "{content_type} body must be a 400");
+        assert_eq!(
+            err.as_ref().and_then(|v| v.get("error")),
+            Some(&serde_json::Value::String(
+                "Unsupported content-type".to_string()
+            )),
+            "{content_type} body must carry the house unsupported-content-type message"
+        );
+    }
+}
+
+/// The form content type arrives with a charset parameter in real
+/// browser form POSTs (`application/x-www-form-urlencoded;
+/// charset=utf-8` — exactly what a browser sends for the hidden
+/// benchmark page's form). The dispatch check is a
+/// `starts_with("application/x-www-form-urlencoded")` prefix match, so
+/// the suffixed value must PASS dispatch and reach the disabled gate
+/// (403 "not enabled" on the default config) instead of the 400
+/// content-type rejection — pins that the check is a prefix test, not
+/// an exact-equality test.
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_form_content_type_with_charset_suffix_passes_dispatch() {
+    let args = test_args(); // benchmark_password: "" (disabled)
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    let app = actix_web::test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(run_benchmark_endpoint),
+    )
+    .await;
+    let resp = actix_web::test::call_service(
+        &app,
+        actix_web::test::TestRequest::post()
+            .uri("/run_benchmark")
+            .insert_header((
+                "Content-Type",
+                "application/x-www-form-urlencoded; charset=utf-8",
+            ))
+            .set_payload("password=x")
+            .to_request(),
+    )
+    .await;
+
+    assert_eq!(
+        resp.status(),
+        403,
+        "the charset-suffixed form content type must pass dispatch and reach the disabled gate (403), not the content-type rejection (400)"
+    );
+    let raw = actix_web::test::read_body(resp).await;
+    let json = serde_json::from_slice::<serde_json::Value>(&raw).ok();
+    assert_eq!(
+        json.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Benchmark is not enabled on this server".to_string()
+        )),
+        "reaching the disabled gate proves the request passed content-type dispatch"
+    );
+}
+
+/// A POST with NO Content-Type header at all (actix's test harness does
+/// not synthesize one — `set_payload` only sets Content-Length) must
+/// hit the dispatch rejection: the handler's `unwrap_or_default()`
+/// yields an empty string, which does not start with the form content
+/// type → 400 "Unsupported content-type".
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_missing_content_type_is_unsupported() {
+    let args = test_args();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    let app = actix_web::test::init_service(
+        App::new()
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(run_benchmark_endpoint),
+    )
+    .await;
+    let resp = actix_web::test::call_service(
+        &app,
+        actix_web::test::TestRequest::post()
+            .uri("/run_benchmark")
+            // Deliberately NO Content-Type header.
+            .set_payload("password=x")
+            .to_request(),
+    )
+    .await;
+
+    assert_eq!(
+        resp.status(),
+        400,
+        "an absent Content-Type header must be rejected by the dispatch gate (400), not accepted"
+    );
+    let raw = actix_web::test::read_body(resp).await;
+    let json = serde_json::from_slice::<serde_json::Value>(&raw).ok();
+    assert_eq!(
+        json.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Unsupported content-type".to_string()
+        )),
+        "the absent-header 400 must carry the house unsupported-content-type message"
+    );
+}
+
+/// Single-flight guard: while a run holds `BENCHMARK_RUN_LOCK`, a
+/// second submitter (even with the correct password) gets 409
+/// `"Benchmark is already running"` immediately — never queued behind
+/// the in-progress run.
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_concurrent_run_is_409() {
+    let _test_lock = BENCHMARK_ENDPOINT_TEST_LOCK.lock().await;
+    let mut args = test_args();
+    args.benchmark_password = "correct-horse-battery-staple".to_string();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    // Hold the run lock ourselves (no live run needed): the endpoint's
+    // try_lock must fail and answer the fixed 409.
+    let guard = BENCHMARK_RUN_LOCK.lock().await;
+
+    let (status, err) = post_run_benchmark(
+        &args,
+        provider_manager,
+        "password=correct-horse-battery-staple".to_string(),
+        "application/x-www-form-urlencoded",
+    )
+    .await;
+
+    drop(guard);
+    assert_eq!(
+        status, 409,
+        "a concurrent submitter must get a 409, not queue"
+    );
+    assert_eq!(
+        err.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Benchmark is already running".to_string()
+        )),
+        "the 409 must carry the fixed already-running message"
+    );
+}
+
+/// Fail-fast mapping: under the web path's `ItemErrorPolicy::Abort`,
+/// the first item's backend failure aborts the whole run and the typed
+/// `BackendError` is mapped to the wire EXACTLY like /translate maps it
+/// (`map_translation_error` reuse): a permanent `Http(401)` (auth
+/// failure) surfaces as 403 "Translation backend error" — no retry
+/// chain (permanent errors fail immediately), no backend error payload
+/// in the response (leak assertions covered by the /translate-side
+/// leak tests for the same mapping).
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_abort_policy_maps_backend_failure_to_wire_error() {
+    let _test_lock = BENCHMARK_ENDPOINT_TEST_LOCK.lock().await;
+    let mut args = test_args();
+    args.benchmark_password = "correct-horse-battery-staple".to_string();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(PermanentErrorProvider),
+        ProviderConfig {
+            max_attempts: 1, // fail fast: no backoff sleeps in this test
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+
+    let (status, err) = post_run_benchmark(
+        &args,
+        provider_manager,
+        "password=correct-horse-battery-staple".to_string(),
+        "application/x-www-form-urlencoded",
+    )
+    .await;
+
+    assert_eq!(
+        status, 403,
+        "a permanent Http(401) backend failure must map to the /translate wire error (403), got {status}"
+    );
+    assert_eq!(
+        err.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Translation backend error".to_string()
+        )),
+        "the mapped message must be /translate's 401-class message"
+    );
+}
+
+/// A mock provider that succeeds on its first two `translate()` calls
+/// and fails every call from the third onward with the SAME permanent
+/// `BackendError::Http(401)` `support::PermanentErrorProvider` returns
+/// — the shape for the Abort-policy-at-item-index-2 test: the
+/// endpoint's embedded-dataset run makes exactly ONE provider call per
+/// item (detection OFF), so items 0 and 1 succeed and item 2 fails.
+struct SucceedTwiceThenPermanentErrorProvider {
+    call_count: std::sync::atomic::AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl TranslateProvider for SucceedTwiceThenPermanentErrorProvider {
+    async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
+        let n = self
+            .call_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if n <= 2 {
+            // The exact success shape `support::MockProvider` uses.
+            Ok(TranslationResult {
+                text: "TranslatedText".to_string(),
+            })
+        } else {
+            // The same permanent (non-retryable) variant as
+            // `support::PermanentErrorProvider` → the same /translate
+            // wire mapping (403 "Translation backend error").
+            Err(BackendError::Http(401))
+        }
+    }
+    async fn ping(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+/// Abort policy pinned at item index 2, not just item 0: the existing
+/// abort test's `PermanentErrorProvider` fails EVERY call, so it only
+/// proves the run stops at the first item. This provider succeeds on
+/// its first two calls (items 0 and 1) and fails permanently from the
+/// third onward (item 2), so a correct run makes exactly THREE
+/// provider calls and maps item 2's `Http(401)` to the SAME wire error
+/// the item-0 abort test pins (403 "Translation backend error"). A
+/// "continue after failure" regression would reach 4+ calls; a
+/// "fail before any item" regression would make exactly 1.
+// The run scores its two successful items through bleuscore's BLEU
+// scoring, which runs on rayon (crossbeam-epoch interior trips
+// MIRI's experimental Stacked Borrows model — a known third-party-
+// unsafe false-positive class), so this test is excluded under
+// `cargo miri` (same treatment as the endpoint success-path test
+// below).
+#[cfg(not(miri))]
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_abort_policy_aborts_on_third_item_after_two_successes() {
+    let _test_lock = BENCHMARK_ENDPOINT_TEST_LOCK.lock().await;
+    let mut args = test_args();
+    args.benchmark_password = "correct-horse-battery-staple".to_string();
+
+    let provider = Arc::new(SucceedTwiceThenPermanentErrorProvider {
+        call_count: std::sync::atomic::AtomicU32::new(0),
+    });
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        provider.clone(),
+        ProviderConfig {
+            max_attempts: 1, // fail fast: no backoff sleeps in this test
+            base_delay_ms: 1,
+            ..Default::default()
+        },
+    ));
+
+    let (status, err) = post_run_benchmark(
+        &args,
+        provider_manager,
+        "password=correct-horse-battery-staple".to_string(),
+        "application/x-www-form-urlencoded",
+    )
+    .await;
+
+    assert_eq!(
+        status, 403,
+        "item 2's permanent Http(401) backend failure must map to the /translate wire error (403), got {status}"
+    );
+    assert_eq!(
+        err.as_ref().and_then(|v| v.get("error")),
+        Some(&serde_json::Value::String(
+            "Translation backend error".to_string()
+        )),
+        "the mapped message must be /translate's 401-class message"
+    );
+    assert_eq!(
+        provider
+            .call_count
+            .load(std::sync::atomic::Ordering::Relaxed),
+        3,
+        "the run must have made exactly 3 provider calls: items 0 and 1 succeeded (one call each) and item 2 failed (one call) — 1 call would be the fail-at-item-0 shape, 4+ would mean the run continued past item 2's failure"
+    );
+}
+
+// The embedded-dataset run exercises bleuscore's BLEU scoring, which
+// runs on rayon (crossbeam-epoch interior trips MIRI's experimental
+// Stacked Borrows model — a known third-party-unsafe false-positive
+// class), so the success-path test is excluded under `cargo miri`
+// (same treatment as the run-mode tests above).
+#[cfg(not(miri))]
+#[actix_web::test]
+async fn test_run_benchmark_endpoint_success_serves_html_report_without_csp() {
+    let _test_lock = BENCHMARK_ENDPOINT_TEST_LOCK.lock().await;
+    let mut args = test_args();
+    args.benchmark_password = "correct-horse-battery-staple".to_string();
+    let provider_manager = Arc::new(ProviderManager::from_provider(
+        Arc::new(MockProvider),
+        ProviderConfig::default(),
+    ));
+
+    let app = actix_web::test::init_service(
+        App::new()
+            // The SAME app-wide `DefaultHeaders` middleware the
+            // production `build_app` registers in app.rs (the three
+            // security headers the report response must carry on top
+            // of the no-CSP assertion below).
+            .wrap(
+                actix_web::middleware::DefaultHeaders::new()
+                    .add(("X-Content-Type-Options", "nosniff"))
+                    .add(("Referrer-Policy", "no-referrer"))
+                    .add(("X-Frame-Options", "DENY")),
+            )
+            .app_data(web::Data::new(test_server_config(&args)))
+            .app_data(web::Data::new(provider_manager))
+            .service(run_benchmark_endpoint),
+    )
+    .await;
+    let resp = actix_web::test::call_service(
+        &app,
+        actix_web::test::TestRequest::post()
+            .uri("/run_benchmark")
+            .insert_header(("Content-Type", "application/x-www-form-urlencoded"))
+            .set_payload("password=correct-horse-battery-staple")
+            .to_request(),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "a correct password on an enabled server must complete the run"
+    );
+    assert_eq!(
+        resp.response()
+            .headers()
+            .get("Content-Type")
+            .and_then(|v| v.to_str().ok()),
+        Some("text/html; charset=utf-8"),
+        "the report must be served as HTML with an explicit UTF-8 charset"
+    );
+    assert!(
+        resp.response()
+            .headers()
+            .get("Content-Security-Policy")
+            .is_none(),
+        "the report response must carry NO CSP header — its inline <script> blocks (the chart) only execute without one (the static handler's CSP belongs to the static-page path, not API response bodies)"
+    );
+    // The app-wide `DefaultHeaders` middleware's three security
+    // headers must ride the report response too (the same values
+    // `build_app` registers in app.rs).
+    assert_eq!(
+        resp.response()
+            .headers()
+            .get("X-Content-Type-Options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff"),
+        "the report response must carry X-Content-Type-Options: nosniff (the app-wide DefaultHeaders middleware)"
+    );
+    assert_eq!(
+        resp.response()
+            .headers()
+            .get("Referrer-Policy")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-referrer"),
+        "the report response must carry Referrer-Policy: no-referrer (the app-wide DefaultHeaders middleware)"
+    );
+    assert_eq!(
+        resp.response()
+            .headers()
+            .get("X-Frame-Options")
+            .and_then(|v| v.to_str().ok()),
+        Some("DENY"),
+        "the report response must carry X-Frame-Options: DENY (the app-wide DefaultHeaders middleware)"
+    );
+
+    let html = String::from_utf8_lossy(&actix_web::test::read_body(resp).await).into_owned();
+    assert!(
+        html.contains("<title>LTEngine Benchmark Report</title>"),
+        "the response body must be the rendered report (unsubstituted template or error body would not carry the title)"
+    );
+    // One clickable summary row per embedded dataset item (the same
+    // shape `test_run_benchmark_html_mode_writes_substituted_report`
+    // pins on the CLI's file artifact).
+    let rows = html.matches("class=\"clickable\"").count();
+    assert_eq!(
+        rows,
+        embedded_dataset_len(),
+        "one row per embedded dataset item"
+    );
+    // No unsubstituted template placeholder survived.
+    assert!(
+        !html.contains("{{") && !html.contains("{__"),
+        "an unsubstituted template placeholder left in the served report"
+    );
 }

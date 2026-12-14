@@ -259,6 +259,7 @@ fn test_server_config_from_args_maps_every_field() {
     args.llm_detect = true;
     args.request_deadline = 17;
     args.translation_syntax = TranslationSyntax::IndexTranslate;
+    args.benchmark_password = "sentinel-bench-pass".to_string();
 
     let config = ServerConfig::from_args(&args);
 
@@ -270,6 +271,7 @@ fn test_server_config_from_args_maps_every_field() {
     assert!(config.llm_detect);
     assert_eq!(config.request_deadline, 17);
     assert_eq!(config.translation_syntax, TranslationSyntax::IndexTranslate);
+    assert_eq!(config.benchmark_password, "sentinel-bench-pass");
 }
 
 /// `risky_default_warnings` fires exactly the conditions it documents
@@ -744,6 +746,30 @@ async fn test_build_app_exposes_production_routes_and_body_caps() {
         404,
         "an unknown path must fall through to serve_static (404)"
     );
+
+    // POST /run_benchmark on the default (password-unset) config with a
+    // PARSEABLE application/x-www-form-urlencoded body → 403 "Benchmark
+    // is not enabled on this server". The content-type/body-parse step
+    // runs before the disabled-403 (check order in
+    // benchmark_endpoint.rs), so the body must be a valid form body;
+    // status-level presence check — the full gate polarity matrix lives
+    // in the endpoint tests (tests/benchmark.rs).
+    let resp = actix_web::test::call_service(
+        &app,
+        actix_web::test::TestRequest::post()
+            .uri("/run_benchmark")
+            .insert_header(("Content-Type", "application/x-www-form-urlencoded"))
+            .set_payload("password=anything")
+            .to_request(),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        403,
+        "POST /run_benchmark on the password-unset config must be a 403 (route miss would be a 404 from the static fall-through)"
+    );
+    let err_body: serde_json::Value = actix_web::test::read_body_json(resp).await;
+    assert_eq!(err_body["error"], "Benchmark is not enabled on this server");
 
     // Body cap: a JSON body LARGER than the production `JsonConfig`
     // 2 MiB cap gets 413 from actix's extractor before the handler

@@ -277,6 +277,11 @@ pub(crate) fn build_app(
         .service(crate::endpoints::translate_file)
         .service(crate::detect::detect)
         .service(crate::endpoints::suggest)
+        // Hidden, password-gated web benchmark endpoint (NOT part of
+        // the LibreTranslate-compatible API surface — see
+        // benchmark_endpoint.rs module docs for the check order and
+        // why its response carries no CSP header).
+        .service(crate::benchmark_endpoint::run_benchmark_endpoint)
         // Catch-all: any unmatched path goes to the static handler
         .default_service(actix_web::web::to(crate::static_handler::serve_static))
 }

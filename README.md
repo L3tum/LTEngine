@@ -294,6 +294,24 @@ bind `127.0.0.1`, and use a non-zero `--request-deadline`:
   carrying no server-side detail (nothing guessable is revealed), while
   distinguishing shape errors from auth errors lets API clients diagnose
   malformed requests even without credentials.
+- **The web benchmark endpoint (`POST /run_benchmark`) is a
+  password-gated, backend-burning endpoint** (enabled with
+  `--benchmark-password`) — the single static password is its only
+  access control: there is no rate limiting or lockout on password
+  attempts (a weak password is brute-forceable — pick a strong value,
+  or keep the default disabled state), and a correct password burns
+  backend time the way `/translate` does. A run holds at most ONE
+  `--max-parallel` slot at a time (items are serial), so under
+  contention a long run serializes `/translate` traffic behind it, and
+  a failed item can stack the full provider-creation chain + retry
+  chain before surfacing (≈ 40 min 30 s at defaults — see
+  [Worst-case retry chain durations](#retry-and-reliability)); under
+  `--llm-detect` the detection round-trip stacks the same
+  creation-chain + call-chain pair a second time per failing item
+  (≈ 1 h 21 min at defaults). Accepted:
+  the page is hidden (footer-linked only), operator-facing, and the
+  embedded dataset is fixed — it cannot be pointed at arbitrary
+  payloads.
 
 The web frontend also persists the in-progress translation in the page's
 URL query string (`?q=<text>` via `history.replaceState` — deliberately
@@ -417,6 +435,7 @@ All CLI options can also be configured via environment variables (with CLI argum
 | `--backend-host` | `LTE_BACKEND_HOST` | Backend server address (host:port or full URL) | `localhost:11434` |
 | `--api-key` | `LTE_API_KEY` | Require this API key on incoming translation and detection requests (`/translate` and `/detect`; 403 when absent or wrong) | *(none)* |
 | `--backend-api-key` | `LTE_BACKEND_API_KEY` | API key to send to the external backend as Bearer token | *(none)* |
+| `--benchmark-password` | `LTE_BENCHMARK_PASSWORD` | Password required by the hidden benchmark web page (`/benchmark.html` → `POST /run_benchmark`); empty (the default) disables the endpoint — every submission is rejected with 403 and nothing runs (see [Web Benchmark Page](#web-benchmark-page)) | *(empty)* |
 | `--retry-attempts` | `LTE_RETRY_ATTEMPTS` | Max retry attempts for provider creation and translation (bounded **1..=20**, rejected at startup outside the range; each backoff wait is clamped at 60 s) | `5` |
 | `--retry-delay` | `LTE_RETRY_DELAY` | Base delay in ms for exponential backoff | `1000` |
 | `--model-recheck-interval` | `LTE_MODEL_RECHECK_INTERVAL` | Seconds between periodic model availability rechecks (0 to disable) | `30` |
@@ -479,6 +498,24 @@ LTE_BENCHMARK=html LTE_DATASET=my_dataset.json ./target/release/ltengine --backe
 - `--dataset <path>` — path to a custom dataset JSON file (optional, uses a built-in default if not provided)
 
 The benchmark runs through a set of source texts with known translations, compares results using BLEU scoring, and reports overall quality metrics. The HTML report includes a table of per-language BLEU scores.
+
+### Web Benchmark Page
+
+The server can run the built-in benchmark dataset from the browser: a hidden page at `/benchmark.html` (linked from the homepage footer) submits a single `password` field to `POST /run_benchmark` (`application/x-www-form-urlencoded` only). The endpoint runs the built-in dataset against the configured backend and answers with the rendered HTML report directly — nothing is written to disk. It is NOT part of the LibreTranslate-compatible API surface (no JSON/multipart dispatch, no `api_key` field).
+
+- **Disabled by default.** Start the server with `--benchmark-password <value>` (`LTE_BENCHMARK_PASSWORD`) to enable the page. With an empty password the endpoint rejects every submission with **403** `Benchmark is not enabled on this server` and runs nothing.
+- **Wrong or missing password** → **403** `Invalid benchmark password` (the same message for both cases — deliberately indistinguishable; the comparison is constant-time).
+- **Content-type restriction:** JSON, `text/plain`, and multipart bodies are rejected with **400** `Unsupported content-type`.
+- **Single-flight:** while a run is in progress, a second submitter gets **409** `Benchmark is already running` immediately (it is never queued behind a run that can last minutes).
+- **No deadline bound:** the run is NOT bounded by `--request-deadline`, so with `--backend-timeout 0` and a hung backend the single-flight lock can be held indefinitely (subsequent `POST /run_benchmark` submissions get 409 until the server restarts).
+- **Fail-fast:** a backend failure on any item aborts the whole run; the typed error is mapped to the same status/message `/translate` uses for the same failure (e.g. a backend 401 → **403** `Translation backend error`), and the backend error's payload (URL, model list, raw message) goes to the server log only — never the response.
+- **Server settings apply:** the run honors the server-level `--llm-detect` (LLM-based detection with whatlang fallback) and `--translation-syntax` settings exactly like the CLI benchmark mode; it can never take a per-request syntax override or a custom `--dataset` file.
+- The report response is served with `X-Frame-Options: DENY` (the
+app-wide middleware attaches it to every response) and WITHOUT the
+static-handler CSP (whose `frame-ancestors 'none'` directive is the
+frontend responses' own anti-framing layer) — the report's inline
+`<script>` blocks — a hand-rolled vanilla canvas bar chart (the report
+ships no JS libraries) — only execute without that CSP.
 
 ### Dataset Format
 

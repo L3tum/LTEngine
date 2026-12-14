@@ -154,6 +154,7 @@ pub fn test_args() -> Args {
         backend_host: "localhost:59999".to_string(),
         api_key: String::new(),
         backend_api_key: String::new(),
+        benchmark_password: String::new(),
         retry_attempts: 1,
         retry_delay: 1,
         model_recheck_interval: 0,

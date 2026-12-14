@@ -4,7 +4,7 @@
 //! (`derive_more` 0.99 vs 2.x, `static-files` 0.2 vs 0.3).
 //!
 //! Cache policy (see [`cache_control_for`]): **project-edited files**
-//! (`index.html`, `static/app.js`, `static/inst-trans.js`,
+//! (`index.html`, `benchmark.html`, `static/app.js`, `static/inst-trans.js`,
 //! `static/css/main.css`, `static/prism-config.js`) are served
 //! `no-cache` — revalidated on every load so a server upgrade is picked
 //! up without a cache purge. **Vendor assets** (third-party files this
@@ -85,6 +85,7 @@ const CSP_HEADER: &str = "default-src 'self'; script-src 'self' 'unsafe-eval'; s
 fn cache_control_for(path: &str) -> &'static str {
     match path {
         "index.html"
+        | "benchmark.html"
         | "static/app.js"
         | "static/inst-trans.js"
         | "static/css/main.css"

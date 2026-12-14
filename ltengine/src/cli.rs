@@ -212,6 +212,17 @@ pub struct Args {
     #[arg(long, env = "LTE_DATASET")]
     pub dataset: Option<String>,
 
+    /// Password required to run the benchmark from the hidden web page
+    /// (`/benchmark.html` + `POST /run_benchmark`); env var binding:
+    /// `LTE_BENCHMARK_PASSWORD`. When empty (the default) the web
+    /// benchmark endpoint refuses every run with 403 ("Benchmark is not
+    /// enabled on this server") — the CLI benchmark mode (`--benchmark`)
+    /// is unaffected and needs no password. The value is only ever
+    /// compared to a submission (constant-time); it is never logged and
+    /// never sent to the backend.
+    #[arg(long, env = "LTE_BENCHMARK_PASSWORD", default_value = "")]
+    pub benchmark_password: String,
+
     /// Disable Unicode cleanup of LLM output (cleanup is ON by default; use --disable-cleanup to turn it off) (env var: LTE_DISABLE_CLEANUP)
     #[arg(long, env = "LTE_DISABLE_CLEANUP", action)]
     pub disable_cleanup: bool,

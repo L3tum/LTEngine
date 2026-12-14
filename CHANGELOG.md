@@ -235,6 +235,43 @@ All notable changes to LTEngine are documented in this file.
   of these are MIRI-gated (filesystem / ~2 MiB-payload / wall-clock
   reasons), each with its own entry in AGENTS.md's MIRI boundaries
   section.
+- **Web benchmark page + `POST /run_benchmark` endpoint** (hidden,
+  operator-facing; deliberately NOT part of the LibreTranslate-compatible
+  API surface). A new `--benchmark-password` / `LTE_BENCHMARK_PASSWORD`
+  option gates a hidden page at `/benchmark.html` (linked from the
+  homepage footer): a pure static, script-free form POSTing a single
+  `password` field (`application/x-www-form-urlencoded` only) to
+  `POST /run_benchmark`, which runs the EMBEDDED benchmark dataset against
+  the configured backend and answers with the rendered HTML report
+  directly (`text/html; charset=utf-8`, no `Content-Security-Policy`
+  header — the report's inline script block (a hand-rolled canvas chart) would be killed by
+  the static handler's CSP; `X-Frame-Options: DENY` still applies). The
+  endpoint is disabled by default: with an empty password every
+  submission gets 403 `Benchmark is not enabled on this server` and
+  nothing runs. Wrong or absent password → 403 `Invalid benchmark
+  password` (byte-identical for both cases, constant-time comparison);
+  JSON/text/multipart bodies → 400 `Unsupported content-type`; a
+  concurrent submitter while a run is in progress → 409 `Benchmark is
+  already running` (single-flight, never queued). Fail-fast on the first
+  item's backend failure, mapped through the same
+  `map_translation_error` reuse `/translate` uses (identical
+  status/message; the backend error's payload stays in the server log
+  only). The CLI `--benchmark` mode now shares the extracted
+  `run_benchmark_core` (dataset parse + per-item loop + stats, with
+  injected output channels and an `ItemErrorPolicy`: `Continue` for the
+  CLI's per-item error lines, `Abort` for the web path's fail-fast) and
+  `render_html_report` (pure `BenchmarkRun → String`), so the report the
+  web path serves is byte-identical in shape to the CLI's file. The web
+  path honors `--llm-detect` and `--translation-syntax` (server-level);
+  the CLI's `--dataset` file path is never reachable from HTTP.
+  `benchmark.html` joins the static handler's `no-cache` project-edited
+  class. Pinned by an endpoint gate-polarity matrix (disabled ×
+  any-password → 403 not-enabled; enabled × absent/wrong → byte-identical
+  403 invalid-password), content-type dispatch, single-flight 409,
+  Abort-policy error mapping, the no-CSP HTML report shape (MIRI-gated —
+  bleuscore/rayon), frontend shape pins (form `action`/`password`
+  input, zero `<script>` tags, footer link), and the config-mapping
+  sentinel for the new field.
 
 ### Changed
 

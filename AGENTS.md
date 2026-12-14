@@ -21,6 +21,7 @@ cargo build --release   # static musl binary, no GPU features needed
 - `--host/--port` — bind address (default `0.0.0.0:5050`)
 - `--api-key` — require this key on incoming translation and detection requests (`/translate` and `/detect`; 403 when absent or wrong) (server-side auth)
 - `--backend-api-key` — API key sent to backend as Bearer token (backend auth)
+- `--benchmark-password` — password required by the hidden benchmark web page (`/benchmark.html` → `POST /run_benchmark`); empty (the default) = endpoint disabled — every submission gets 403 and nothing runs (see the endpoint table)
 - `--retry-attempts` — max retry attempts, bounded to 1..=20 (rejected at startup outside the range; default 5); each backoff wait is clamped at 60 s (saturating math — no exponent overflow even at high attempt counts)
 - `--retry-delay` — base backoff delay in ms (default 1000)
 - `--model-recheck-interval` — periodic model availability recheck interval in seconds (0 to disable, default 30)
@@ -75,7 +76,8 @@ LTEngine/
 │       ├── request.rs      # TranslateRequest wire shapes, payload parsing, validation
 │       ├── languages.rs    # supported language list, whatlang detection, aliases
 │       ├── static_handler.rs  # embedded frontend serving + CSP header + build-time MIME types
-│       ├── benchmark.rs    # --benchmark mode (BLEU + detection calibration)
+│       ├── benchmark.rs    # --benchmark mode (BLEU + detection calibration) + shared core (run_benchmark_core / render_html_report) used by the web path
+│       ├── benchmark_endpoint.rs  # POST /run_benchmark — password-gated web benchmark endpoint (embedded dataset, Abort policy)
 │       ├── error_response.rs  # ErrorResponse wrapper for JSON errors
 │       ├── banner.rs       # ASCII art banner
 │       └── tests/          # mock-provider test suite, one module per domain
@@ -103,6 +105,7 @@ All endpoints accept `application/json`, `application/x-www-form-urlencoded`, or
 | GET    | `/frontend/settings` | Returns settings JSON (API key mode, char limit, chunk size, etc.) |
 | POST   | `/translate_file` | **501 Not Implemented** |
 | POST   | `/suggest`        | **501 Not Implemented** |
+| POST   | `/run_benchmark`  | **NOT LibreTranslate-compatible.** Hidden benchmark endpoint (hidden page `/benchmark.html`, form-urlencoded only, single `password` field). `--benchmark-password` empty → 403 "Benchmark is not enabled on this server"; absent or wrong password → 403 "Invalid benchmark password" (byte-identical message for both cases); JSON/text/multipart body → 400 "Unsupported content-type"; a concurrent submitter while a run is in progress → 409 "Benchmark is already running" (never queued). Success path: runs the EMBEDDED dataset only against the configured backend (the CLI's `--dataset` file path is never reachable from HTTP), FAILS FAST on the first item's backend failure (the typed error mapped via `map_translation_error` to the same status/message /translate uses — backend-error payload stays in the server log only), and answers the rendered HTML report as `text/html; charset=utf-8` with NO `Content-Security-Policy` header (the report's inline script blocks require it; `X-Frame-Options: DENY` still applies) |
 
 Root `/` serves the embedded frontend (Vue2 + Materialize CSS).
 
@@ -117,7 +120,7 @@ Root `/` serves the embedded frontend (Vue2 + Materialize CSS).
 
 ## Domain-layer config (`ServerConfig`)
 
-The domain modules (request validation in `request.rs`, the `/translate` pipeline in `translate.rs`, detection in `detection/mod.rs` + `detect.rs`, frontend settings in `endpoints.rs`) read their server settings from **`ServerConfig`** (config.rs) — the domain-layer view of the server settings — instead of from clap's `Args`. `ServerConfig::from_args` is the single CLI → domain mapping point: built once at startup and shared to the handlers as `Arc<ServerConfig>` app data — no HTTP handler reads the raw CLI type anymore. It carries exactly the fields the domain layer reads (no more): `api_key`, `batch_limit`, `char_limit`, `chunk_size`, `disable_cleanup`, `llm_detect`, `request_deadline`, `translation_syntax`. Fields consumed only by the startup/CLI layer stay on `Args`: bind coordinates (`host`/`port`), backend coordinates (`backend_host`/`model`/`backend_api_key`), the retry knobs (mapped onto `ProviderConfig` by `app::create_provider_manager`), `model_recheck_interval`, `backend_timeout` (baked into the factory's shared client), and the benchmark fields (benchmark mode is CLI tooling, not the domain API). A field-swap guard test (`test_server_config_from_args_maps_every_field`) pins the mapping with a distinct sentinel per field — a field silently dropped from `from_args` (or mapped from the wrong source field) would make the CLI flag a no-op and fails the suite.
+The domain modules (request validation in `request.rs`, the `/translate` pipeline in `translate.rs`, detection in `detection/mod.rs` + `detect.rs`, frontend settings in `endpoints.rs`) read their server settings from **`ServerConfig`** (config.rs) — the domain-layer view of the server settings — instead of from clap's `Args`. `ServerConfig::from_args` is the single CLI → domain mapping point: built once at startup and shared to the handlers as `Arc<ServerConfig>` app data — no HTTP handler reads the raw CLI type anymore. It carries exactly the fields the domain layer reads (no more): `api_key`, `batch_limit`, `benchmark_password`, `char_limit`, `chunk_size`, `disable_cleanup`, `llm_detect`, `request_deadline`, `translation_syntax`. Fields consumed only by the startup/CLI layer stay on `Args`: bind coordinates (`host`/`port`), backend coordinates (`backend_host`/`model`/`backend_api_key`), the retry knobs (mapped onto `ProviderConfig` by `app::create_provider_manager`), `model_recheck_interval`, `backend_timeout` (baked into the factory's shared client), and the benchmark mode/dataset arguments (benchmark mode is CLI tooling, not the domain API) — while `benchmark_password` is a `ServerConfig` field (read by the `POST /run_benchmark` domain handler). A field-swap guard test (`test_server_config_from_args_maps_every_field`) pins the mapping with a distinct sentinel per field — a field silently dropped from `from_args` (or mapped from the wrong source field) would make the CLI flag a no-op and fails the suite.
 
 ---
 
@@ -245,7 +248,10 @@ former monolithic `src/tests.rs`:
   and the security response headers)
 - `benchmark.rs` — benchmark-mode coverage (ground-truth language lookup +
   mock-factory end-to-end runs: dataset parsing, per-item execution, provider
-  call counts, HTML report shape)
+  call counts, HTML report shape) plus the `POST /run_benchmark` endpoint
+  (gate polarity matrix, form-urlencoded-only content-type dispatch,
+  single-flight 409, fail-fast Abort-policy error mapping, and the no-CSP
+  HTML report response shape)
 - `prompt.rs` — prompt/scaffold assembly and translation-syntax wire semantics
 - `backend.rs` — provider-manager behavior (retry classification, provider drop, /health sanitization, injected-`ProviderFactory` creation/recreation paths)
 - `backend_http.rs` — `OpenAiProvider` + `ProviderManager` wire behavior against an in-process actix mock backend on 127.0.0.1 (status→BackendError mapping, retryability, model-listing stages, lazy creation, thundering-herd guard)
@@ -296,6 +302,8 @@ binary) cover the client side.
 - `ltengine/src/tests/benchmark.rs` — `test_run_benchmark_chart_labels_are_js_literal_safe`: same (real-filesystem report write + rayon/bleuscore).
 - `ltengine/src/tests/benchmark.rs` — `test_run_benchmark_bleu_verbatim_prediction_scores_full_marks`: same (real-filesystem report write + rayon/bleuscore).
 - `ltengine/src/tests/benchmark.rs` — `test_run_benchmark_malformed_dataset_json_rejected_before_any_backend_call`: the temp dataset file write hits the real filesystem; MIRI's isolation mode blocks `open` for file creation.
+- `ltengine/src/tests/benchmark.rs` — `test_run_benchmark_endpoint_success_serves_html_report_without_csp`: the web endpoint's success path runs the embedded dataset through bleuscore's BLEU scoring, which runs on rayon (crossbeam-epoch interior trips MIRI's experimental Stacked Borrows model — a known third-party-unsafe false-positive class). The OTHER `/run_benchmark` endpoint tests (gate polarity matrix, content-type dispatch, single-flight 409, the item-0 Abort-policy error-mapping test) all fail BEFORE any item is scored and are MIRI-safe.
+- `ltengine/src/tests/benchmark.rs` — `test_run_benchmark_endpoint_abort_policy_aborts_on_third_item_after_two_successes`: the run does NOT fail before scoring — its two successful items are BLEU-scored through bleuscore, which runs on rayon (crossbeam-epoch interior trips MIRI's experimental Stacked Borrows model — a known third-party-unsafe false-positive class).
 
 So in this project MIRI does NOT cover: the wire-layer socket behavior in `tests::backend_http` (status→BackendError mapping against a live mock backend, retryability on the wire, model-enumeration stages, lazy creation, the thundering-herd guard), wall-clock performance assertions, the ~2 MiB body-cap tests, and the filesystem-writing / BLEU-scoring benchmark paths.
 

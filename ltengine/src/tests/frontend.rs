@@ -366,6 +366,7 @@ async fn test_static_responses_cache_control() {
     // `/` serves `index.html` through serve_static's root branch.
     for uri in [
         "/",
+        "/benchmark.html",
         "/static/app.js",
         "/static/inst-trans.js",
         "/static/css/main.css",
@@ -420,6 +421,47 @@ async fn test_static_responses_cache_control() {
     assert_eq!(resp.status(), 404);
 }
 
+/// The hidden benchmark page (`/benchmark.html`) is a PURE STATIC form
+/// POST — no scripts at all (the report navigation is classic form
+/// submission, so nothing on the page ever needs `eval()`/inline JS):
+/// the form posts `application/x-www-form-urlencoded` to `/run_benchmark`
+/// with a single `password` field, and a back-link returns to the
+/// translator. `include_str!` (not a runtime `std::fs` read): Miri runs
+/// the tests in isolation mode, where file-open syscalls are forbidden.
+#[test]
+fn test_benchmark_page_shape() {
+    let html: &str = include_str!("../../resources/benchmark.html");
+
+    assert!(
+        html.contains("<form action=\"/run_benchmark\" method=\"post\""),
+        "benchmark.html must POST to /run_benchmark with method=post"
+    );
+    assert!(
+        html.contains("name=\"password\"") && html.contains("type=\"password\""),
+        "benchmark.html must carry a password-type input named `password`"
+    );
+    assert!(
+        !html.contains("<script"),
+        "benchmark.html must be a pure static page with NO <script> tags (the rejected JS-driven design would need the static handler's CSP to host its scripts)"
+    );
+    assert!(
+        html.contains("href=\"/\""),
+        "benchmark.html must keep a back-link to the translator at /"
+    );
+}
+
+/// The homepage footer links the hidden benchmark page — the entry
+/// point for operators (the page itself is not discoverable from the
+/// API surface). `include_str!`: Miri-safe (see above).
+#[test]
+fn test_index_html_footer_links_benchmark_page() {
+    let html = include_str!("../../resources/index.html");
+    assert!(
+        html.contains("href=\"/benchmark.html\""),
+        "index.html's footer must link the hidden benchmark page (/benchmark.html)"
+    );
+}
+
 /// The embedded-file map (`static_handler::EMBEDDED_FILES`, built once
 /// via `LazyLock` instead of per request) must contain the frontend
 /// entry points `serve_static` resolves against, with non-empty
@@ -429,6 +471,7 @@ fn test_embedded_file_map_shape() {
     let files = &crate::static_handler::EMBEDDED_FILES;
     for key in [
         "index.html",
+        "benchmark.html",
         "static/app.js",
         "static/inst-trans.js",
         "static/js/vue2.js",

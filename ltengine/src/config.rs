@@ -1,7 +1,8 @@
 //! Domain-layer server configuration.
 //!
 //! The domain modules (request validation, translation pipeline, language
-//! detection, frontend settings) read their settings from
+//! detection, frontend settings, and the web benchmark endpoint) read
+//! their settings from
 //! [`ServerConfig`] — the domain-layer view of the server settings —
 //! instead of from the CLI type (`crate::cli::Args`). The CLI type is a
 //! parse-time concern (clap attributes, env vars, benchmark-mode fields);
@@ -16,14 +17,16 @@ use crate::prompt::TranslationSyntax;
 ///
 /// Carries EXACTLY the fields the domain modules read (request
 /// validation, pipeline limits, detector selection, per-request
-/// deadline, frontend settings) — no more. Fields that only the
-/// startup/CLI layer consumes (`host`, `port`, `model`,
+/// deadline, frontend settings, web-benchmark gate) — no more. Fields
+/// that only the startup/CLI layer consumes (`host`, `port`, `model`,
 /// `backend_host`, `backend_api_key`, the retry knobs,
-/// `model_recheck_interval`, `backend_timeout`, the benchmark fields)
-/// stay on [`Args`]: `app::create_provider_manager` maps the retry
-/// knobs onto `ProviderConfig`, the startup warnings read the raw args,
-/// and benchmark mode (CLI tooling, not the domain API) consumes its
-/// args directly.
+/// `model_recheck_interval`, `backend_timeout`, the benchmark
+/// mode/dataset arguments — the web benchmark endpoint needs only the
+/// password, which IS a domain field here) stay on [`Args`]:
+/// `app::create_provider_manager` maps the retry knobs onto
+/// `ProviderConfig`, the startup warnings read the raw args, and
+/// benchmark mode (CLI tooling, not the domain API) consumes its args
+/// directly.
 ///
 /// Immutable for the process lifetime: built once from the parsed CLI
 /// args (`from_args`) before the server starts and shared as
@@ -52,6 +55,13 @@ pub struct ServerConfig {
     /// Per-request wall-clock deadline in seconds for a /translate or
     /// /detect request (0 = disabled).
     pub request_deadline: u64,
+    /// Web benchmark gate: non-empty password required to run the
+    /// benchmark from the hidden web page (`POST /run_benchmark`).
+    /// Empty (the default) disables the web endpoint entirely (403
+    /// "Benchmark is not enabled on this server"); the CLI benchmark
+    /// mode is unaffected.
+    #[cfg(feature = "benchmark")]
+    pub benchmark_password: String,
     /// Server-level translation prompt syntax (the per-request `syntax`
     /// field overrides this per request).
     pub translation_syntax: TranslationSyntax,
@@ -75,6 +85,8 @@ impl ServerConfig {
             disable_cleanup: args.disable_cleanup,
             llm_detect: args.llm_detect,
             request_deadline: args.request_deadline,
+            #[cfg(feature = "benchmark")]
+            benchmark_password: args.benchmark_password.clone(),
             translation_syntax: args.translation_syntax,
         }
     }

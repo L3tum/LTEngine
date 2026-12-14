@@ -168,6 +168,17 @@ jobs:
           source "$HOME/.cargo/env"
           cargo test
 
+      - name: Check feature-off build (benchmark feature disabled)
+        # Compiles the benchmark-feature-off branch (the
+        # POST /run_benchmark 501 short-circuit in
+        # benchmark_endpoint.rs + main.rs's CLI message) — a feature
+        # combination `cargo test` (default features) never builds.
+        # Deliberately NO `-D warnings`: the feature-off bin build has
+        # two pre-existing warnings that predate this change.
+        run: |
+          source "$HOME/.cargo/env"
+          cargo check --no-default-features
+
   miri:
     name: MIRI (Undefined Behavior Detection)
     needs: lint

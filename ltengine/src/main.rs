@@ -8,6 +8,7 @@ mod backend;
 mod banner;
 #[cfg(feature = "benchmark")]
 mod benchmark;
+mod benchmark_endpoint;
 mod chunking;
 mod cleanup;
 mod cli;

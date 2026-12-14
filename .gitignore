@@ -20,3 +20,4 @@ smoke/node_modules/
 
 # Benchmark report written to CWD by benchmark Html mode / its tests (transient)
 benchmark_report.html
+plans/
