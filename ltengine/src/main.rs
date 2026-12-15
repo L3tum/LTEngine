@@ -60,21 +60,23 @@ async fn main() -> std::io::Result<()> {
     let provider_manager = create_provider_manager(&args);
 
     // If benchmark mode, run and exit
-    if let Some(ref mode) = args.benchmark {
-        #[cfg(feature = "benchmark")]
-        {
-            // Benchmarks require an initialized provider (a benchmark
-            // implies a working backend), so wait for initialization
-            // synchronously here instead of warming it up in the
-            // background.
-            provider_manager.initialize().await;
-            crate::benchmark::run_benchmark(&args, mode, &provider_manager).await;
-        }
-        #[cfg(not(feature = "benchmark"))]
-        {
-            eprintln!("Benchmark feature not enabled. Rebuild with `--features benchmark`.");
-        }
+    #[cfg(feature = "benchmark")]
+    if let Some(mode) = args.benchmark.as_ref() {
+        // Benchmarks require an initialized provider (a benchmark
+        // implies a working backend), so wait for initialization
+        // synchronously here instead of warming it up in the
+        // background.
+        provider_manager.initialize().await;
+        crate::benchmark::run_benchmark(&args, mode, &provider_manager).await;
         return Ok(());
+    }
+    // Exit non-zero (not Ok(())) so shell scripts/CI detect a
+    // `--benchmark` invocation on a feature-off build as a
+    // misconfiguration rather than a successful no-op.
+    #[cfg(not(feature = "benchmark"))]
+    if args.benchmark.is_some() {
+        eprintln!("Benchmark feature not enabled. Rebuild with `--features benchmark`.");
+        std::process::exit(1);
     }
 
     // Server mode: warm up the provider as a fire-and-forget background

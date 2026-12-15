@@ -173,11 +173,14 @@ jobs:
         # POST /run_benchmark 501 short-circuit in
         # benchmark_endpoint.rs + main.rs's CLI message) — a feature
         # combination `cargo test` (default features) never builds.
-        # Deliberately NO `-D warnings`: the feature-off bin build has
-        # two pre-existing warnings that predate this change.
+        # Expected to be warning-free (no exemption): the feature-off bin
+        # build compiles clean, so `-D warnings` guards it the same way
+        # as the default-feature builds. (Cargo's `check` subcommand does
+        # not forward rustc flags after `--`, so the flag rides in via
+        # RUSTFLAGS.)
         run: |
           source "$HOME/.cargo/env"
-          cargo check --no-default-features
+          RUSTFLAGS="-D warnings" cargo check --no-default-features
 
   miri:
     name: MIRI (Undefined Behavior Detection)

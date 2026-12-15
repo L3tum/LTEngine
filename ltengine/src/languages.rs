@@ -172,9 +172,10 @@ pub fn get_language_from_code(code: &str) -> Option<&'static Language> {
 /// wire code, display name — the table's fields never collide across
 /// languages, so the order is unobservable for real inputs).
 ///
-/// Shared by the benchmark module (dataset items reference languages by
-/// any of the three identifiers) and the LLM-detection response parser
-/// ([`find_language_by_identifier_ci`]).
+/// Benchmark-only (the `benchmark` feature): dataset items reference
+/// languages by any of the three identifiers. The LLM-detection response
+/// parser uses the [`find_language_by_identifier_ci`] variant instead.
+#[cfg(feature = "benchmark")]
 pub fn find_language_by_identifier(value: &str) -> Option<&'static Language> {
     LANGUAGES
         .iter()
