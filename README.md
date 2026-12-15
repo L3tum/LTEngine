@@ -587,6 +587,13 @@ You can use the LTEngine API using the following bindings (they work due to API 
  - [ ] Replace the EOL vendored frontend libraries (Vue 2.6.14 → Vue 3;
    Materialize 1.0.0 → a maintained CSS framework) — see
    "[Vendored frontend libraries: accepted risks](#vendored-frontend-libraries-accepted-risks)".
+ - [ ] Thinking-truncation boundary: with `syntax=index-translate`, a
+   `max_tokens` truncation mid-reasoning on a thinking-class backend
+   (e.g. Qwen3-thinking) whose chat template primes the `think` opening
+   tag leaves no closing `think` tag to anchor on, so raw reasoning is
+   returned as a 200 OK "translation" instead of 502 — the closing-tag
+   anchor is the documented, correct decision for the normal
+   (non-truncated) case.
  - [ ] Your ideas? We welcome contributions.
 
 ## Contributing

@@ -36,7 +36,11 @@ impl Display for ErrorResponse {
     /// pretty-serialized JSON body in case a future consumer (logging,
     /// error aggregation) does.
     fn fmt(&self, f: &mut Formatter) -> FmtResult {
-        write!(f, "{}", to_string_pretty(self).unwrap())
+        write!(
+            f,
+            "{}",
+            to_string_pretty(self).expect("ErrorResponse is always serializable")
+        )
     }
 }
 

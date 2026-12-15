@@ -186,16 +186,12 @@ async fn read_capped_json(
 /// The system message is included only when `prompt.system` is `Some`, and
 /// the `temperature` key is included only when `prompt.temperature` is `Some`.
 ///
-/// Documented trade-off (Performance #8): the payload is assembled as a
-/// `serde_json::Value` intermediate — one extra allocation plus a second
-/// serialization pass inside reqwest's `.json()` — instead of a
-/// `#[derive(Serialize)]` struct. The struct form would serialize keys in
-/// DECLARATION order, changing the wire bytes relative to today's
-/// `Value` form (whose `BTreeMap` backend emits keys alphabetically:
-/// `messages`, `model`, `temperature`). JSON object key order is
-/// semantically meaningless to any backend, so the cost (bounded by
-/// `--char-limit` prompt size, paid once per backend call) is accepted
-/// to keep the wire bytes pinned byte-identical.
+/// The payload is assembled as a `serde_json::Value` intermediate
+/// (rather than a `#[derive(Serialize)]` struct) for conditional
+/// assembly: the system message is included only when `prompt.system`
+/// is `Some`, and the `temperature` key only when `prompt.temperature`
+/// is `Some`. JSON object key order is semantically meaningless to any
+/// backend, so no wire-byte concern exists.
 pub(crate) fn build_payload(model: &str, prompt: &Prompt) -> serde_json::Value {
     let mut messages = Vec::with_capacity(2);
     if let Some(system) = &prompt.system {

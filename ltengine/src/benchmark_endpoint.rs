@@ -10,8 +10,9 @@
 //!
 //! Check order (each rejection fires BEFORE the work of the next):
 //! 1. Feature-off build (`--no-default-features`): the route stays
-//!    registered but answers 501 (mirroring the CLI's own
-//!    feature-off message from `main.rs`).
+//!    registered but answers 501 (the same sentence as the CLI's own
+//!    feature-off message from `main.rs`, with the terminal backticks
+//!    omitted for the JSON-safe wire body).
 //! 2. Content-type dispatch + body parse: anything other than
 //!    `application/x-www-form-urlencoded` gets 400
 //!    `"Unsupported content-type"` (the house message from

@@ -778,6 +778,12 @@ pub(crate) fn render_html_report(run: &BenchmarkRun) -> String {
     // Use manual string replacement with named placeholders.
     // `{{total}}` is the scored-row count (== `results.len()`),
     // matching the CLI-generated report.
+    //
+    // The template mixes two placeholder conventions, both plain
+    // `.replace()` targets (never passed through `format!`):
+    // `{{name}}` (mustache-style) marks scalar summary values, and
+    // `{__name__}` (format!-style) marks the larger blocks (rows, JS
+    // array contents, LLM-stats paragraph).
     HTML_TEMPLATE
         .replace("{{bleu_avg}}", &format!("{:.4}", run.bleu_avg))
         .replace("{{exact_rate}}", &format!("{:.1}%", run.exact_rate * 100.0))
