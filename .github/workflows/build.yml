@@ -17,7 +17,7 @@ concurrency:
 # ENOTEMPTY rollback failure caused by a partial toolchain update. Recovery
 # clears the contents of the rustup home but preserves its root because act
 # may mount it or expose it through a symlink. Rustup is not concurrency-safe,
-# so install steps hold a lock in the rustup home and disable proxy auto-install.
+# so Rust steps hold a shared Cargo-home lock and disable proxy auto-install.
 # Stable installs also repair rustfmt/clippy: rustup can report an inherited
 # toolchain unchanged even when a component binary is missing, so readiness is
 # checked with `rustup which` and a fresh reinstall is used when necessary.
@@ -83,8 +83,9 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           export RUSTUP_AUTO_INSTALL=0
-          mkdir -p "$RUSTUP_HOME"
-          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
           flock -x 9
           printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
@@ -135,6 +136,11 @@ jobs:
 
       - name: Run browser smoke
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           sh smoke/run.sh 5052
 
@@ -150,8 +156,9 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           export RUSTUP_AUTO_INSTALL=0
-          mkdir -p "$RUSTUP_HOME"
-          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
           flock -x 9
           printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
@@ -194,11 +201,21 @@ jobs:
 
       - name: Check formatting
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo fmt -- --check
 
       - name: Clippy (-D warnings)
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo clippy --all-targets --all-features -- -D warnings
 
@@ -237,8 +254,9 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           export RUSTUP_AUTO_INSTALL=0
-          mkdir -p "$RUSTUP_HOME"
-          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
           flock -x 9
           printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
@@ -281,11 +299,21 @@ jobs:
 
       - name: Build
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo build --release
 
       - name: Run Tests
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo test
 
@@ -300,6 +328,11 @@ jobs:
         # not forward rustc flags after `--`, so the flag rides in via
         # RUSTFLAGS.)
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           RUSTFLAGS="-D warnings" cargo check --no-default-features
 
@@ -317,8 +350,9 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           export RUSTUP_AUTO_INSTALL=0
-          mkdir -p "$RUSTUP_HOME"
-          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
           flock -x 9
           printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
@@ -360,8 +394,9 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           export RUSTUP_AUTO_INSTALL=0
-          mkdir -p "$RUSTUP_HOME"
-          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
           flock -x 9
           rm -rf "$RUSTUP_HOME/toolchains"/nightly-*
           rustup install nightly
@@ -370,6 +405,11 @@ jobs:
 
       - name: Run MIRI tests
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo +nightly miri test
 
@@ -386,8 +426,9 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           export RUSTUP_AUTO_INSTALL=0
-          mkdir -p "$RUSTUP_HOME"
-          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
           flock -x 9
           printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
@@ -425,10 +466,20 @@ jobs:
 
       - name: Install cargo-deny
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo install --locked --version 0.22.3 cargo-deny
 
       - name: Check licenses, security advisories, banned crates
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CARGO_HOME"
+          exec 9>"$CARGO_HOME/.ltengine-rust.lock"
+          flock -x 9
           source "$HOME/.cargo/env"
           cargo deny check licenses advisories bans
