@@ -14,7 +14,9 @@ concurrency:
 # act runs jobs in Docker containers. A toolchain inherited from the image can
 # live in a lower OverlayFS layer. The copy fallback handles EXDEV rename
 # failures; Install Rust also retries after clearing stale state for the
-# ENOTEMPTY rollback failure caused by a partial toolchain update.
+# ENOTEMPTY rollback failure caused by a partial toolchain update. Recovery
+# clears the contents of the rustup home but preserves its root because act
+# may mount it or expose it through a symlink.
 env:
   RUSTUP_PERMIT_COPY_RENAME: "1"
 
@@ -76,14 +78,19 @@ jobs:
 
       - name: Install Rust
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             rustup default stable
           }
 
@@ -114,14 +121,19 @@ jobs:
 
       - name: Install Rust
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             rustup default stable
           }
 
@@ -172,14 +184,19 @@ jobs:
 
       - name: Install Rust
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             rustup default stable
           }
 
@@ -223,22 +240,28 @@ jobs:
 
       - name: Install Rust
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             rustup default stable
           }
 
       - name: Install MIRI (nightly)
         run: |
           source "$HOME/.cargo/env"
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
-          rm -rf "$HOME/.rustup/toolchains"/nightly-*
+          rm -rf "$RUSTUP_HOME/toolchains"/nightly-*
           rustup install nightly
           rustup component add miri --toolchain nightly
           cargo +nightly miri setup
@@ -258,14 +281,19 @@ jobs:
 
       - name: Install Rust
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
-            rm -rf "$HOME/.rustup"
+            if [ -d "$RUSTUP_HOME" ]; then
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
             rustup default stable
           }
 
