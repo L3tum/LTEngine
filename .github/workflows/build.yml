@@ -17,7 +17,8 @@ concurrency:
 # ENOTEMPTY rollback failure caused by a partial toolchain update. Recovery
 # clears the contents of the rustup home but preserves its root because act
 # may mount it or expose it through a symlink. Rustup is not concurrency-safe,
-# so Rust steps hold a shared Cargo-home lock and disable proxy auto-install.
+# installers hold an exclusive Cargo-home lock while other Rust steps hold a
+# shared lock, preventing proxy replacement during Cargo execution.
 # Stable installs also repair rustfmt/clippy: rustup can report an inherited
 # toolchain unchanged even when a component binary is missing, so readiness is
 # checked with `rustup which` and a fresh reinstall is used when necessary.
@@ -140,7 +141,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           sh smoke/run.sh 5052
 
@@ -205,7 +206,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo fmt -- --check
 
@@ -215,7 +216,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo clippy --all-targets --all-features -- -D warnings
 
@@ -303,7 +304,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo build --release
 
@@ -313,7 +314,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo test
 
@@ -332,7 +333,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           RUSTFLAGS="-D warnings" cargo check --no-default-features
 
@@ -409,7 +410,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo +nightly miri test
 
@@ -470,7 +471,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo install --locked --version 0.22.3 cargo-deny
 
@@ -480,6 +481,6 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$CARGO_HOME"
           exec 9>"$CARGO_HOME/.ltengine-rust.lock"
-          flock -x 9
+          flock -s 9
           source "$HOME/.cargo/env"
           cargo deny check licenses advisories bans
