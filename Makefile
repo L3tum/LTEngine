@@ -80,7 +80,7 @@ miri:
 
 # cargo-deny — license, security, banned crate checks
 deny:
-	cargo deny check licenses advisories ban
+	cargo deny check licenses advisories bans
 
 # Full pre-merge check suite
 # (note: `make smoke` is a separate, slower browser-level check — run it

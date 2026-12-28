@@ -426,9 +426,9 @@ jobs:
       - name: Install cargo-deny
         run: |
           source "$HOME/.cargo/env"
-          cargo install --locked cargo-deny
+          cargo install --locked --version 0.22.3 cargo-deny
 
       - name: Check licenses, security advisories, banned crates
         run: |
           source "$HOME/.cargo/env"
-          cargo deny check licenses advisories ban
+          cargo deny check licenses advisories bans
