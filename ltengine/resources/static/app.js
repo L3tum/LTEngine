@@ -4,7 +4,7 @@ var BaseUrl = window.location.protocol + '//' + window.location.host + '';
 var htmlRegex = /<(.*)>.*?|<(.*)\/>/;
 
 // =====================================================================
-// instTrans mode (bilibili Index-Translate constrained translation)
+// instTrans mode (index-translate constrained translation)
 // The pure helper (instTransConstraintLines) lives in /static/inst-trans.js,
 // loaded before this file, so it can be sanity-tested with node
 // (see inst-trans.test.js, run with `node --test inst-trans.test.js`).
@@ -133,7 +133,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     self.frontendTimeout = self.settings.frontendTimeout || 1000;
                     // Pre-select the instTrans switch when the server-level
                     // default syntax is index-translate (the server is
-                    // configured for the Index-Translate model family).
+                    // configured for the index-translate prompt format).
                     self.instTransMode = self.settings.translationSyntax === 'index-translate';
 
                     if (langsRequest.response) {

@@ -251,7 +251,7 @@ impl TranslateProvider for CapturingProvider {
 }
 
 /// A mock provider that returns a response prefixed with a thinking block,
-/// mimicking Index-Translate (Qwen thinking) model output.
+/// mimicking index-translate-style thinking-model output.
 pub struct ThinkingBlockProvider;
 
 #[async_trait::async_trait]
@@ -311,7 +311,7 @@ pub struct ModelNotFoundLeakProvider;
 impl TranslateProvider for ModelNotFoundLeakProvider {
     async fn translate(&self, _prompt: &Prompt) -> Result<TranslationResult, BackendError> {
         Err(BackendError::ModelNotFound(
-            "Model 'gemma3-4b' not available on http://192.168.77.42:11434. Available models: [\"llama3\", \"mistral\"]"
+            "Model 'your-model' not available on http://192.168.77.42:11434. Available models: [\"model-a\", \"model-b\"]"
                 .to_string(),
         ))
     }

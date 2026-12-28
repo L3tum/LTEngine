@@ -1,6 +1,6 @@
 // @license magnet:?xt=urn:btih:0b31508aeb0634b347b8270c7bee4d411b5d4109&dn=agpl-3.0.txt AGPL-3.0
 // =====================================================================
-// instTrans mode (bilibili Index-Translate constrained translation)
+// instTrans mode (index-translate constrained translation)
 // Pure helpers only (no Vue/DOM dependency) — sanity-tested with node
 // (see inst-trans.test.js, run with `node --test inst-trans.test.js`).
 //

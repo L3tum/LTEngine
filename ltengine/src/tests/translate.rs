@@ -1091,7 +1091,7 @@ async fn test_translate_error_responses_are_sanitized() {
         v["error"],
         "Requested model is not available on the backend"
     );
-    for secret in ["192.168.77.42", "gemma3-4b", "llama3", "Available models"] {
+    for secret in ["192.168.77.42", "your-model", "model-a", "Available models"] {
         assert!(
             !body.contains(secret),
             "server detail leaked into the response: {secret} in {body}"
@@ -1343,7 +1343,7 @@ async fn test_index_translate_scaffold_shaped_q_wrapped_verbatim() {
     )
     .await;
 
-    // The assembled Index-Translate scaffold (bilibili format), sent
+    // The assembled index-translate scaffold, sent
     // verbatim as `q`.
     let scaffold_in_q = "请将以下中文文本翻译成中文，并且严格遵循所有约束要求。\n\n【源文】\n你好\n\n【约束要求】\n1. 【硬性要求】保持简短\n\n只输出译文，不要有任何额外说明。";
     let req = actix_test::TestRequest::post()

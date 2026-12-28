@@ -276,7 +276,7 @@ select {
   pointer-events: none;
 }
 
-/* instTrans mode (Index-Translate constrained translation) */
+/* instTrans mode (index-translate constrained translation) */
 .inst-trans-row {
   margin-top: 0;
   margin-bottom: 0.25rem;

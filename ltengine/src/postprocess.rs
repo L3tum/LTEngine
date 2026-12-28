@@ -17,7 +17,7 @@ pub enum StrippedResponse<'a> {
 
 /// Strip a leading thinking block from a model response.
 ///
-/// Index-Translate models are Qwen3.5 thinking models; their official client
+/// The index-translate prompt format uses thinking-model responses; the reference client
 /// keeps only the substring after the first closing `think` tag, removes a
 /// stray leading opening `think` tag if present, and trims the result.
 /// A literal closing tag inside legitimate content truncates the output at

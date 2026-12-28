@@ -11,6 +11,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# act runs jobs in Docker containers. A toolchain inherited from the image can
+# live in a lower OverlayFS layer, so rustup needs its copy fallback when it
+# replaces component directories during a stable/nightly toolchain update.
+env:
+  RUSTUP_PERMIT_COPY_RENAME: 1
+
 jobs:
   js-tests:
     name: Frontend JS Tests
@@ -41,16 +47,18 @@ jobs:
         # The heaviest part of this job is a cold rustup install + cold
         # `cargo build` of the whole workspace just to start the smoke
         # server; cache the toolchain, crate registry, and target/ so a
-        # lockfile-stable run reuses them all.
+        # lockfile-stable run reuses them all. The v2 prefix avoids restoring
+        # the partial toolchain left by the OverlayFS failure; subsequent runs
+        # use the repaired cache normally.
         uses: actions/cache@v4
         with:
           path: |
             ~/.rustup
             ~/.cargo
             target
-          key: ${{ runner.os }}-rust-smoke-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-rust-smoke-v2-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-rust-smoke-
+            ${{ runner.os }}-rust-smoke-v2-
 
       - name: Cache npm package cache
         # `npm ci` (smoke/package-lock.json) reads from this cache instead

@@ -27,37 +27,30 @@ cargo build --release
 ## Run
 
 ```bash
-./target/release/ltengine --backend-host localhost:11434 -m gemma3-4b
+./target/release/ltengine --backend-host localhost:11434 -m your-model
 ```
 
 To use a different backend or model:
 
 ```bash
-./target/release/ltengine --backend-host http://localhost:8000 -m meta-llama/Llama-3-8b
+./target/release/ltengine --backend-host http://localhost:8000 -m your-model
 ```
 
 ### Migrating from the llama.cpp version
 
 > Previous versions of LTEngine ran llama.cpp directly (with GPU layer offloading). This version uses an external backend (Ollama, vLLM, etc.) via the OpenAI-compatible API. Models must now be loaded on the backend side. To upgrade:
-> 1. Set up an external inference server (e.g., `ollama pull gemma3-4b`)
-> 2. Run with CLI: `ltengine --backend-host localhost:11434 -m gemma3-4b`
-> 3. Or via environment variables: `export LTE_BACKEND_HOST=localhost:11434 LTE_MODEL=gemma3-4b && ltengine`
+> 1. Set up an external inference server (e.g., `ollama pull your-model`)
+> 2. Run with CLI: `ltengine --backend-host localhost:11434 -m your-model`
+> 3. Or via environment variables: `export LTE_BACKEND_HOST=localhost:11434 LTE_MODEL=your-model && ltengine`
 > 4. The old `--model-file` and `--cpu` options are removed — the backend handles GPU/CPU decisions.
 
 ## Models
 
-LTEngine now delegates model loading to the backend server. You can use any model supported by your inference backend. For Ollama, common choices include:
-
-| Model | Notes |
-|-------|-------|
-| `gemma3-4b` (default) | Good balance of quality/speed |
-| `gemma3-12b` | Higher quality, slower |
-| `llama3.3-8b` | Well-rounded general model |
-| `gemma3-27b` | Best quality, slowest |
+LTEngine now delegates model loading to the backend server. Choose a fitting AI model supported by your inference backend and pass its ID with `-m` or `LTE_MODEL`. The `your-model` value is a placeholder, not a model recommendation. Index-Translate is a good translation model.
 
 See your backend's documentation for the full model list and how to pull/load models.
 
-> **Tip for Docker users:** Run `ollama pull gemma3-4b` in your Ollama container before starting the service, or pull it from the host. The bundled `docker-compose.yml` does not pull models (its Ollama service is optional and commented out by default): if you enable it, pull after starting the stack with `docker compose exec ollama ollama pull gemma3-4b`.
+> **Tip for Docker users:** Run `ollama pull your-model` in your Ollama container before starting the service, or pull it from the host. The bundled `docker-compose.yml` does not pull models (its Ollama service is optional and commented out by default): if you enable it, pull after starting the stack with `docker compose exec ollama ollama pull your-model`.
 
 ### Simple
 
@@ -200,9 +193,9 @@ Response:
 }
 ```
 
-### instTrans Constrained Translation (Index-Translate)
+### instTrans Constrained Translation
 
-For the bilibili Index-Translate model family, requests set `"syntax": "index-translate"` (or the server runs with `--translation-syntax index-translate`) and may include optional constraint fields:
+For the index-translate prompt format, requests set `"syntax": "index-translate"` (or the server runs with `--translation-syntax index-translate`) and may include optional constraint fields:
 
 ```javascript
 {
@@ -228,7 +221,7 @@ For the bilibili Index-Translate model family, requests set `"syntax": "index-tr
 
 If the `source` and `target` parameters are the same (e.g., both `"en"`), the API returns the original text **without** calling the translation backend (in `default` syntax mode). This is a performance optimization to avoid unnecessary LLM calls, but it means that the text is not "improved" or "corrected" in the same language. If you need text improvement in the same language, see the `index-translate` exception below, which reaches the backend for same-language requests. The returned text is the **trim-normalized echo, not byte-exact**: the echo still passes through `improve_formatting` (which trims leading/trailing whitespace and mirrors trailing punctuation/casing against the source) and through the invisible-Unicode cleanup step (unless `--disable-cleanup`), so e.g. a `q` with leading or trailing whitespace comes back trimmed.
 
-The exception is `syntax: "index-translate"`: same-language requests **do** reach the backend, where they act as a constrained rewrite (the Index-Translate models are trained to rewrite text in the same language under constraints). A response that is empty after stripping the model's thinking block is rejected with 502 rather than echoing the input.
+The exception is `syntax: "index-translate"`: same-language requests **do** reach the backend, where they act as a constrained rewrite (the index-translate prompt format supports constrained same-language rewrites). A response that is empty after stripping the model's thinking block is rejected with 502 rather than echoing the input.
 
 ### Content-Security-Policy (Frontend)
 
@@ -412,7 +405,7 @@ If the backend becomes unreachable during operation:
   --host 0.0.0.0 \
   --port 5050 \
   --backend-host localhost:11434 \
-  --model gemma3-4b \
+  --model your-model \
   --api-key your-secret-key \
   --backend-api-key your-backend-key \
   --retry-attempts 5 \
@@ -431,7 +424,7 @@ All CLI options can also be configured via environment variables (with CLI argum
 |------------|----------------------|-------------|---------|
 | `--host` | `LTE_HOST` | Hostname to bind the server to | `0.0.0.0` |
 | `--port` | `LTE_PORT` | Port to bind the server to | `5050` |
-| `--model` | `LTE_MODEL` | Model name to use (passed to the backend) | `gemma3-4b` |
+| `--model` | `LTE_MODEL` | AI model ID to use (passed to the backend; replace the placeholder with a fitting model) | `your-model` (placeholder) |
 | `--backend-host` | `LTE_BACKEND_HOST` | Backend server address (host:port or full URL) | `localhost:11434` |
 | `--api-key` | `LTE_API_KEY` | Require this API key on incoming translation and detection requests (`/translate` and `/detect`; 403 when absent or wrong) | *(none)* |
 | `--backend-api-key` | `LTE_BACKEND_API_KEY` | API key to send to the external backend as Bearer token | *(none)* |
@@ -443,7 +436,7 @@ All CLI options can also be configured via environment variables (with CLI argum
 | `--chunk-size` | `LTE_CHUNK_SIZE` | Maximum size, in characters, of individual translation chunks; text longer than this is chunked; must be >= 256 (rejected at startup) | `5000` |
 | `--max-parallel` | `LTE_MAX_PARALLEL` | Maximum concurrent backend LLM calls **process-wide**: chunks of a long text, the texts of a batch `q`, detection calls (with `--llm-detect`), and translations from *different* requests all share this single bound | `2` |
 | `--batch-limit` | `LTE_BATCH_LIMIT` | Maximum number of strings accepted in JSON `q` arrays; must be >= 1 (rejected at startup) | `50` |
-| `--translation-syntax` | `LTE_TRANSLATION_SYNTAX` | Prompt format sent to the backend: `default` or `index-translate` (bilibili Index-Translate model family) | `default` |
+| `--translation-syntax` | `LTE_TRANSLATION_SYNTAX` | Prompt format sent to the backend: `default` or `index-translate` (instTrans prompt format) | `default` |
 | `--request-deadline` | `LTE_REQUEST_DEADLINE` | Total wall-clock budget in seconds for one `/translate` **or** `/detect` request (on `/translate` this covers the language-detection and translation phases together; on `/detect` it bounds the detection round-trips) (0 = disabled); on expiry the request fails with 504 Gateway Timeout: `Request timed out after {N}s waiting on the translation backend (or 'detection backend' for /detect) (see --request-deadline); try a smaller payload or a faster backend` (N = the configured deadline) | `0` |
 | `--backend-timeout` | `LTE_BACKEND_TIMEOUT` | Per-call timeout in seconds for backend HTTP requests (chat completions, model listing, ping); 0 disables the per-call timeout (a hung backend call can then hold its `--max-parallel` slot for an unbounded time) | `120` |
 | `--llm-detect` | `LTE_LLM_DETECT` | Use the LLM backend for language detection instead of the local Whatlang heuristic; detection round-trips share the `--max-parallel` bound. Results then carry a `detector` field: `"llm"` (the LLM's answer parsed) or `"llm-fallback"` (the LLM path failed — provider error, unparseable or truncated answer — and whatlang produced the result); the field is absent in default mode, so the response shape is unchanged there (see Auto Detect Language) | *(off)* |
@@ -465,13 +458,15 @@ You can configure LTEngine entirely via environment variables (useful for Docker
 
 ```bash
 export LTE_BACKEND_HOST="ollama:11434"
-export LTE_MODEL="gemma3-4b"
+export LTE_MODEL="your-model"
 export LTE_PORT="5050"
 export LTE_API_KEY="my-secret-key"
 ./target/release/ltengine
 ```
 
-## Benchmark Mode
+## Benchmarks
+
+TBD: additional benchmark documentation and result comparisons will be added here.
 
 LTEngine includes a benchmark mode that evaluates translation quality and speed against a dataset. This is useful for comparing models and measuring performance.
 
@@ -481,16 +476,16 @@ The benchmark feature is enabled by default (feature flag `benchmark`). It uses 
 
 ```bash
 # Run with built-in dataset, plain text output
-./target/release/ltengine --backend-host localhost:11434 -m gemma3-4b --benchmark text
+./target/release/ltengine --backend-host localhost:11434 -m your-model --benchmark text
 
 # Run with custom dataset, generate HTML report
-./target/release/ltengine --benchmark html --dataset my_dataset.json
+./target/release/ltengine --backend-host localhost:11434 -m your-model --benchmark html --dataset my_dataset.json
 
 # Or via environment variables
-LTE_BENCHMARK=text ./target/release/ltengine --backend-host localhost:11434 -m gemma3-4b
+LTE_BENCHMARK=text ./target/release/ltengine --backend-host localhost:11434 -m your-model
 
 # HTML report
-LTE_BENCHMARK=html LTE_DATASET=my_dataset.json ./target/release/ltengine --backend-host localhost:11434 -m gemma3-4b
+LTE_BENCHMARK=html LTE_DATASET=my_dataset.json ./target/release/ltengine --backend-host localhost:11434 -m your-model
 ```
 
 **Options:**
@@ -589,7 +584,7 @@ You can use the LTEngine API using the following bindings (they work due to API 
    "[Vendored frontend libraries: accepted risks](#vendored-frontend-libraries-accepted-risks)".
  - [ ] Thinking-truncation boundary: with `syntax=index-translate`, a
    `max_tokens` truncation mid-reasoning on a thinking-class backend
-   (e.g. Qwen3-thinking) whose chat template primes the `think` opening
+   whose chat template primes the `think` opening
    tag leaves no closing `think` tag to anchor on, so raw reasoning is
    returned as a 200 OK "translation" instead of 502 — the closing-tag
    anchor is the documented, correct decision for the normal
@@ -602,7 +597,7 @@ We welcome contributions! Just open a pull request.
 
 ## Credits
 
-This project uses Rust crates for HTTP communication (reqwest) and language detection (whatlang-rs). The underlying language models are trained by various open-source communities (Gemma, Llama, Mistral, etc.).
+This project uses Rust crates for HTTP communication (reqwest) and language detection (whatlang-rs). Translation quality depends on the fitting AI model configured on your backend.
 
 ## License
 

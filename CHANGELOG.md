@@ -6,24 +6,24 @@ All notable changes to LTEngine are documented in this file.
 
 ### Added
 
-- **`index-translate` translation syntax** (bilibili Index-Translate model
-  family): a new per-request `syntax` field and the server-level
+- **`index-translate` translation syntax** (index-translate prompt
+  format): a new per-request `syntax` field and the server-level
   `--translation-syntax` / `LTE_TRANSLATION_SYNTAX` option
   (`default` | `index-translate`; a per-request value overrides the server
   default). The web UI gained an instTrans constrained-translation panel
   (genre / 硬性要求 / 注意).
 - **Server-side instTrans scaffold assembly** (wire change): `/translate`
   accepts first-class `inst_trans_hard` / `inst_trans_soft` / `inst_trans_genre`
-  fields (one constraint per line). The server assembles the bilibili
-  Index-Translate Chinese instruction scaffold from the raw `q` plus these
-  fields; the assembled format matches the Index-Translate scaffold
+  fields (one constraint per line). The server assembles the
+  index-translate Chinese instruction scaffold from the raw `q` plus these
+  fields; the assembled format matches the index-translate scaffold
   format the models are trained on (byte-pinned by Rust tests). With
   constraints present the scaffold is sent ALONE as the entire instruction
   (its subject line carries the instruction; with `format: "html"` the
   HTML-preservation clause moves into the scaffold header) — the generic
   instruction line is the unconstrained alternative and is never stacked
   on top of the scaffold. The scaffold-only composition was validated
-  against the real Index-Translate-2B checkpoint (clean translations,
+  against the real index-translate checkpoint (clean translations,
   constraints honored, `format=html` tags preserved with the clause in
   the scaffold header; same-language constrained rewrites confirmed). The fields are only accepted
   with `syntax: "index-translate"` and a single (non-batch) `q`; requests
@@ -438,7 +438,7 @@ All notable changes to LTEngine are documented in this file.
 - **LLM detection prompts are syntax-aware.** The detection prompt now
   follows the *effective* syntax of the request (per-request `syntax`
   override on `/translate`, server-level setting on `/detect`): the
-  Index-Translate family gets the Chinese instruction (no system
+  index-translate syntax gets the Chinese instruction (no system
   message) with `temperature: 0` — the same deterministic sampling its
   translation prompts use — instead of an English instruction that is
   out-of-distribution for that model family. The `/detect` endpoint

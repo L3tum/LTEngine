@@ -110,8 +110,9 @@ pub struct Args {
     )]
     pub batch_limit: usize,
 
-    /// Model to use (passed to the backend provider) (env var: LTE_MODEL)
-    #[arg(short = 'm', long, env = "LTE_MODEL", default_value = "gemma3-4b")]
+    /// AI model to use (passed to the backend provider; choose a fitting model
+    /// supported by your backend) (env var: LTE_MODEL)
+    #[arg(short = 'm', long, env = "LTE_MODEL", default_value = "your-model")]
     pub model: String,
 
     /// Backend host (e.g., "localhost:11434" for Ollama, or full URL like "http://ollama:11434") (env var: LTE_BACKEND_HOST)
@@ -228,7 +229,7 @@ pub struct Args {
     pub disable_cleanup: bool,
 
     /// Translation prompt syntax: "default" (current behavior) or "index-translate"
-    /// (bilibili Index-Translate model family prompt format) (env var: LTE_TRANSLATION_SYNTAX)
+    /// (instTrans prompt format) (env var: LTE_TRANSLATION_SYNTAX)
     #[arg(long, env = "LTE_TRANSLATION_SYNTAX", default_value_t)]
     pub translation_syntax: TranslationSyntax,
 }

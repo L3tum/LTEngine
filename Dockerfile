@@ -30,7 +30,8 @@ COPY --from=builder /ltengine /ltengine
 USER 65534:65534
 
 ENV LTE_BACKEND_HOST=localhost:11434
-ENV LTE_MODEL=gemma3-4b
+# Placeholder: replace with a fitting AI model supported by your backend.
+ENV LTE_MODEL=your-model
 
 EXPOSE 5050
 

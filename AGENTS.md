@@ -12,7 +12,7 @@
 ```bash
 git clone <repo> && cd LTEngine
 cargo build --release   # static musl binary, no GPU features needed
-./target/release/ltengine --backend-host localhost:11434 -m gemma3-4b
+./target/release/ltengine --backend-host localhost:11434 -m your-model
 ```
 
 **CLI args:**
@@ -29,7 +29,7 @@ cargo build --release   # static musl binary, no GPU features needed
 - `--chunk-size` — maximum size of individual translation chunks (default 5000); text longer than this is chunked (must be >= 256, rejected at startup)
 - `--max-parallel` — max concurrent backend LLM calls **process-wide** (one shared semaphore): chunks of a long text, texts of a batch `q`, detection calls (with `--llm-detect`), and translations from different requests all share this bound (default 2)
 - `--batch-limit` — max number of strings accepted in JSON `q` arrays (default 50; must be >= 1, rejected at startup)
-- `--translation-syntax` — prompt format sent to the backend: `default` (current behavior) or `index-translate` (bilibili Index-Translate model family); env var `LTE_TRANSLATION_SYNTAX` (default `default`)
+- `--translation-syntax` — prompt format sent to the backend: `default` (current behavior) or `index-translate` (instTrans prompt format); env var `LTE_TRANSLATION_SYNTAX` (default `default`)
 - `--request-deadline` — total wall-clock budget in seconds for one `/translate` **or** `/detect` request (0 = disabled; when the deadline elapses the request fails with 504 Gateway Timeout: "Request timed out after {N}s waiting on the translation backend (or 'detection backend' for /detect) (see --request-deadline); try a smaller payload or a faster backend" where N is the configured deadline)
 - `--backend-timeout` — per-call timeout in seconds for backend HTTP requests (default 120; **0 = no per-call timeout** — a hung backend call can then hold its `--max-parallel` budget slot for an unbounded time)
 - `--llm-detect` — use the LLM backend for language detection instead of the local Whatlang heuristic; detection round-trips share the `--max-parallel` bound
@@ -97,7 +97,7 @@ All endpoints accept `application/json`, `application/x-www-form-urlencoded`, or
 
 | Method | Path              | Notes |
 |--------|-------------------|-------|
-| POST   | `/translate`      | Body: `{q, source, target, format? (text/html), tone? (neutral/formal/informal), syntax? (default/index-translate), inst_trans_hard?, inst_trans_soft?, inst_trans_genre?, enable_cleanup_reporting?, enable_performance_reporting?, api_key?, alternatives?}` where JSON `q` can be a string or string array. `syntax` overrides the server-level `--translation-syntax` for that request; invalid values return 400. `inst_trans_*` (one constraint per line) are accepted only with `syntax=index-translate` + single `q`; the server assembles the Index-Translate Chinese instruction scaffold from the raw `q` + fields (a constraint line not shorter than `--chunk-size` or `--char-limit` is rejected early with 400 right after payload extraction; requests whose assembled prompt exceeds chunk size/char limit are rejected 400; with constraints the scaffold is sent ALONE — the generic instruction line is never stacked on top of it; a genre alone is ignored — at least one constraint line is required). Returns `{translatedText, detectedLanguage?}` with array-shaped fields for array `q` |
+| POST   | `/translate`      | Body: `{q, source, target, format? (text/html), tone? (neutral/formal/informal), syntax? (default/index-translate), inst_trans_hard?, inst_trans_soft?, inst_trans_genre?, enable_cleanup_reporting?, enable_performance_reporting?, api_key?, alternatives?}` where JSON `q` can be a string or string array. `syntax` overrides the server-level `--translation-syntax` for that request; invalid values return 400. `inst_trans_*` (one constraint per line) are accepted only with `syntax=index-translate` + single `q`; the server assembles the index-translate Chinese instruction scaffold from the raw `q` + fields (a constraint line not shorter than `--chunk-size` or `--char-limit` is rejected early with 400 right after payload extraction; requests whose assembled prompt exceeds chunk size/char limit are rejected 400; with constraints the scaffold is sent ALONE — the generic instruction line is never stacked on top of it; a genre alone is ignored — at least one constraint line is required). Returns `{translatedText, detectedLanguage?}` with array-shaped fields for array `q` |
 | POST   | `/detect`         | Body: `{q}` where JSON `q` can be a string or string array. Returns `[{language, confidence}]`; each object also carries `detector` when `--llm-detect` is enabled (`"llm"` = the LLM's answer parsed, `"llm-fallback"` = the LLM path failed — provider error/unparseable/truncated — and whatlang produced the result; the field is absent in default mode, keeping the wire shape unchanged). The detection round-trips honor `--request-deadline`: when > 0 the whole detection runs inside a wall-clock timeout and expiry returns HTTP 504 (previously the deadline applied only to /translate). API-key enforcement applies when `--api-key` is configured (403 "Invalid API key") |
 | GET    | `/languages`      | Returns full language list |
 | GET    | `/health`         | Service health check (always returns 200) |
@@ -160,7 +160,7 @@ Findings from the architecture review that were examined and deliberately left a
 
 The final input is wrapped as a single user message: `system + "\n\n" + user`.
 
-**Index-Translate syntax** (`--translation-syntax index-translate` or per-request `syntax`): Chinese instruction prompt built from the languages' Chinese names (e.g. `请将以下英语文本翻译为中文，直接输出翻译结果，不要进行任何解释。`), no system message (omitted from the `messages` array), `temperature: 0` added to the request body, `tone` ignored, and a leading `think`-block stripped from the response (text after the first closing `think` tag, then trim). Prompt composition matches the upstream reference client exactly one instruction source: without instTrans constraints the generic instruction line plus `q` is sent; **with constraints the scaffold alone is sent** (its subject line `请将以下…并且严格遵循所有约束要求。` is the instruction; with `format=html` the HTML-preservation clause moves into the scaffold header). Same-language requests (source == target) also reach the backend (constrained rewrite), and a response that is empty after stripping is rejected with 502 rather than echoing the input.
+**index-translate syntax** (`--translation-syntax index-translate` or per-request `syntax`): Chinese instruction prompt built from the languages' Chinese names (e.g. `请将以下英语文本翻译为中文，直接输出翻译结果，不要进行任何解释。`), no system message (omitted from the `messages` array), `temperature: 0` added to the request body, `tone` ignored, and a leading `think`-block stripped from the response (text after the first closing `think` tag, then trim). Prompt composition matches the upstream reference client exactly one instruction source: without instTrans constraints the generic instruction line plus `q` is sent; **with constraints the scaffold alone is sent** (its subject line `请将以下…并且严格遵循所有约束要求。` is the instruction; with `format=html` the HTML-preservation clause moves into the scaffold header). Same-language requests (source == target) also reach the backend (constrained rewrite), and a response that is empty after stripping is rejected with 502 rather than echoing the input.
 
 ---
 
@@ -207,7 +207,7 @@ After translation, the function:
 ## Docker
 
 - **Image:** `ghcr.io/l3tum/ltengine:main` (built from `Dockerfile`, fully static musl binary).
-- **Environment:** `LTE_MODEL` (model ID, default `gemma3-4b`), `LTE_BACKEND_HOST` (default `localhost:11434`). Every CLI option has an `LTE_*` env binding (see the README options table); the Dockerfile sets `LTE_BACKEND_HOST`/`LTE_MODEL` as the image defaults.
+- **Environment:** `LTE_MODEL` (AI model ID; placeholder default `your-model`, replace with a fitting model), `LTE_BACKEND_HOST` (default `localhost:11434`). Every CLI option has an `LTE_*` env binding (see the README options table); the Dockerfile sets `LTE_BACKEND_HOST`/`LTE_MODEL` as the image defaults.
 - **docker-compose.yml** includes an optional Ollama service with GPU reservation.
 
 ---

@@ -211,7 +211,7 @@ fn test_benchmark_prompt_unknown_languages_use_builder_defaults() {
 }
 
 /// Server-side instTrans scaffold assembly must reproduce the
-/// Index-Translate scaffold format byte-for-byte: same subject line, same
+/// index-translate scaffold format byte-for-byte: same subject line, same
 /// section layout, same numbering (hard lines first, then soft lines,
 /// continuing the counter). With constraints the scaffold is sent ALONE —
 /// the generic instruction line is not stacked on top.
@@ -453,7 +453,7 @@ fn test_detect_prompt_default_syntax() {
 }
 
 /// Detection prompt, index-translate syntax: Chinese instruction (in
-/// distribution for the Index-Translate model family), no system message
+/// distribution for the index-translate prompt format), no system message
 /// (index-translate convention), and temperature 0 — matching the
 /// deterministic sampling the translation prompt uses for the same model
 /// family, so a detection request through --llm-detect stays

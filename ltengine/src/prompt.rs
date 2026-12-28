@@ -1,7 +1,7 @@
 //! Prompt assembly for the translation backend.
 //!
 //! [`PromptBuilder`] renders the system/user prompt pair (including the
-//! Index-Translate instruction scaffold) and [`TranslationSyntax`] carries
+//! index-translate instruction scaffold) and [`TranslationSyntax`] carries
 //! the per-syntax behavior every request layer consults.
 
 use std::borrow::Cow;
@@ -36,10 +36,10 @@ pub enum TranslationSyntax {
     /// LTEngine's default English prompt format.
     #[default]
     Default,
-    /// Prompt format used by the bilibili "Index-Translate" model family
-    /// (IndexTeam/Index-Translate-2B): Chinese instruction, no system
-    /// message, temperature 0, and a leading thinking block stripped from
-    /// the response (the text after the first closing `think` tag).
+    /// Prompt format used by the `index-translate` syntax: Chinese
+    /// instruction, no system message, temperature 0, and a leading
+    /// thinking block stripped from the response (the text after the first
+    /// closing `think` tag).
     IndexTranslate,
 }
 
@@ -52,7 +52,7 @@ impl TranslationSyntax {
         }
     }
 
-    /// Whether this syntax uses the Index-Translate prompt format (Chinese
+    /// Whether this syntax uses the index-translate prompt format (Chinese
     /// instruction, no system message, temperature 0). The dispatch point
     /// for prompt building and `inst_trans_*` field validation.
     pub const fn is_index_translate(self) -> bool {
@@ -76,8 +76,7 @@ impl TranslationSyntax {
     }
 }
 
-/// Structured instTrans constraints (bilibili Index-Translate constrained
-/// translation).
+/// Structured instTrans constraints for the index-translate syntax.
 ///
 /// Parsed from the request's `inst_trans_hard` / `inst_trans_soft` /
 /// `inst_trans_genre` fields (one constraint per line, blank lines
@@ -296,10 +295,9 @@ impl PromptBuilder {
         }
     }
 
-    /// Build the prompt pair for the Index-Translate syntax (bilibili
-    /// "Index-Translate" model family). No system message is sent (it is
-    /// omitted from the request), temperature is 0, and `tone` is
-    /// intentionally ignored in this mode. If the Chinese language names
+    /// Build the prompt pair for the index-translate syntax. No system
+    /// message is sent (it is omitted from the request), temperature is 0,
+    /// and `tone` is intentionally ignored in this mode. If the Chinese language names
     /// were not set via `set_source_language_zh` / `set_target_language_zh`,
     /// the English names are used as a fallback (the built-in language table
     /// always provides Chinese names, so this only affects custom builder
@@ -354,7 +352,7 @@ impl PromptBuilder {
     }
 
     /// Assemble the instTrans constrained-translation scaffold in the
-    /// format the Index-Translate model family expects:
+    /// format the index-translate syntax expects:
     ///
     /// ```text
     /// 请将以下<source><genre>翻译成<targetZh>[，保留所有HTML标签和元素]，并且严格遵循所有约束要求。
@@ -424,7 +422,7 @@ impl PromptBuilder {
     /// model family being used: the English instruction (with system
     /// message) for default-syntax models, and a Chinese instruction (no
     /// system message, matching the index-translate convention) for the
-    /// Index-Translate model family, which is tuned on Chinese
+    /// index-translate syntax, which is tuned on Chinese
     /// instructions. The `<language> <score>` answer format is the same in
     /// both, so parsing is unaffected.
     pub fn build_detect_prompt(&self, text: &str) -> Prompt {
@@ -451,9 +449,9 @@ impl PromptBuilder {
         Prompt {
             system,
             user,
-            // Index-Translate models are sampled deterministically for
+            // The index-translate syntax is sampled deterministically for
             // translation (temperature 0); detection goes through the
-            // same model family, so keep it in-distribution.
+            // same prompt format, so keep it in-distribution.
             temperature: if self.syntax.is_index_translate() {
                 Some(0.0)
             } else {

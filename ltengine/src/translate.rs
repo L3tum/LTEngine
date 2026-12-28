@@ -286,7 +286,7 @@ async fn translate_one_with_cleanup(
                 BackendError::Stopped => PipelineError::Stopped,
                 e => PipelineError::Failed(TranslateError::Backend(e)),
             })?;
-        // Index-Translate models may prepend a thinking block; strip it
+        // The index-translate syntax may receive a thinking block; strip it
         // before the cleanup pipeline (index-translate mode only).
         // An opening tag without a closing tag means the response was
         // truncated mid-thought — the remainder is raw reasoning, so
