@@ -16,9 +16,11 @@ concurrency:
 # failures; Install Rust also retries after clearing stale state for the
 # ENOTEMPTY rollback failure caused by a partial toolchain update. Recovery
 # clears the contents of the rustup home but preserves its root because act
-# may mount it or expose it through a symlink.
+# may mount it or expose it through a symlink. Rustup is not concurrency-safe,
+# so install steps hold a lock in the rustup home and disable proxy auto-install.
 env:
   RUSTUP_PERMIT_COPY_RENAME: "1"
+  RUSTUP_AUTO_INSTALL: "0"
 
 jobs:
   js-tests:
@@ -46,22 +48,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Rust toolchain and build artifacts
-        # The heaviest part of this job is a cold rustup install + cold
-        # `cargo build` of the whole workspace just to start the smoke
-        # server; cache the toolchain, crate registry, and target/ so a
-        # lockfile-stable run reuses them all. The v3 prefix avoids restoring
-        # the partial toolchain left by the previous failed run; subsequent
-        # runs use the repaired cache normally.
+      - name: Cache Cargo and build artifacts
+        # Cache Cargo's registry and target/ so a lockfile-stable run reuses
+        # them. Do not cache ~/.rustup: concurrent jobs can update it, and a
+        # partial cached toolchain can trigger rustup's rename failures.
         uses: actions/cache@v4
         with:
           path: |
-            ~/.rustup
-            ~/.cargo
+            ~/.cargo/registry
+            ~/.cargo/git
             target
-          key: ${{ runner.os }}-rust-smoke-v3-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-rust-smoke-v4-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-rust-smoke-v3-
+            ${{ runner.os }}-rust-smoke-v4-
 
       - name: Cache npm package cache
         # `npm ci` (smoke/package-lock.json) reads from this cache instead
@@ -80,16 +79,25 @@ jobs:
         run: |
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
+          export RUSTUP_AUTO_INSTALL=0
+          mkdir -p "$RUSTUP_HOME"
+          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          flock -x 9
+          printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             rustup default stable
           }
@@ -123,16 +131,25 @@ jobs:
         run: |
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
+          export RUSTUP_AUTO_INSTALL=0
+          mkdir -p "$RUSTUP_HOME"
+          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          flock -x 9
+          printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             rustup default stable
           }
@@ -186,16 +203,25 @@ jobs:
         run: |
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
+          export RUSTUP_AUTO_INSTALL=0
+          mkdir -p "$RUSTUP_HOME"
+          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          flock -x 9
+          printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             rustup default stable
           }
@@ -242,16 +268,25 @@ jobs:
         run: |
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
+          export RUSTUP_AUTO_INSTALL=0
+          mkdir -p "$RUSTUP_HOME"
+          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          flock -x 9
+          printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             rustup default stable
           }
@@ -261,6 +296,10 @@ jobs:
           source "$HOME/.cargo/env"
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
+          export RUSTUP_AUTO_INSTALL=0
+          mkdir -p "$RUSTUP_HOME"
+          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          flock -x 9
           rm -rf "$RUSTUP_HOME/toolchains"/nightly-*
           rustup install nightly
           rustup component add miri --toolchain nightly
@@ -283,16 +322,25 @@ jobs:
         run: |
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export RUSTUP_PERMIT_COPY_RENAME=1
+          export RUSTUP_AUTO_INSTALL=0
+          mkdir -p "$RUSTUP_HOME"
+          exec 9>"$RUSTUP_HOME/.ltengine-install.lock"
+          flock -x 9
+          printf 'RUSTUP_HOME=%s\nRUSTUP_PERMIT_COPY_RENAME=1\nRUSTUP_AUTO_INSTALL=0\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
           rustup default stable || {
             if [ -d "$RUSTUP_HOME" ]; then
-              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+              find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
+                ! -name '.ltengine-install.lock' ! -name '*.lock' \
+                -exec rm -rf -- {} +
             fi
             rustup default stable
           }
