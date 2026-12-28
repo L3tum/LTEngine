@@ -18,6 +18,8 @@ concurrency:
 # clears the contents of the rustup home but preserves its root because act
 # may mount it or expose it through a symlink. Rustup is not concurrency-safe,
 # so install steps hold a lock in the rustup home and disable proxy auto-install.
+# Stable installs also repair rustfmt/clippy: rustup can report an inherited
+# toolchain unchanged even when one of those components is missing.
 env:
   RUSTUP_PERMIT_COPY_RENAME: "1"
   RUSTUP_AUTO_INSTALL: "0"
@@ -93,14 +95,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
-          rustup default stable || {
+          install_stable() {
+            rustup default stable &&
+              rustup component add rustfmt clippy --toolchain stable
+          }
+          if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
               find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
                 ! -name '.ltengine-install.lock' ! -name '*.lock' \
                 -exec rm -rf -- {} +
             fi
-            rustup default stable
-          }
+            install_stable
+          fi
 
       - name: Install jsdom
         # `npm ci` installs exactly what the committed smoke/package-lock.json
@@ -145,14 +151,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
-          rustup default stable || {
+          install_stable() {
+            rustup default stable &&
+              rustup component add rustfmt clippy --toolchain stable
+          }
+          if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
               find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
                 ! -name '.ltengine-install.lock' ! -name '*.lock' \
                 -exec rm -rf -- {} +
             fi
-            rustup default stable
-          }
+            install_stable
+          fi
 
       - name: Install system dependencies
         run: |
@@ -217,14 +227,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
-          rustup default stable || {
+          install_stable() {
+            rustup default stable &&
+              rustup component add rustfmt clippy --toolchain stable
+          }
+          if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
               find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
                 ! -name '.ltengine-install.lock' ! -name '*.lock' \
                 -exec rm -rf -- {} +
             fi
-            rustup default stable
-          }
+            install_stable
+          fi
 
       - name: Install system dependencies
         run: |
@@ -282,14 +296,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
-          rustup default stable || {
+          install_stable() {
+            rustup default stable &&
+              rustup component add rustfmt clippy --toolchain stable
+          }
+          if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
               find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
                 ! -name '.ltengine-install.lock' ! -name '*.lock' \
                 -exec rm -rf -- {} +
             fi
-            rustup default stable
-          }
+            install_stable
+          fi
 
       - name: Install MIRI (nightly)
         run: |
@@ -336,14 +354,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
-          rustup default stable || {
+          install_stable() {
+            rustup default stable &&
+              rustup component add rustfmt clippy --toolchain stable
+          }
+          if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
               find -H "$RUSTUP_HOME" -mindepth 1 -maxdepth 1 \
                 ! -name '.ltengine-install.lock' ! -name '*.lock' \
                 -exec rm -rf -- {} +
             fi
-            rustup default stable
-          }
+            install_stable
+          fi
 
       - name: Install cargo-deny
         run: |
