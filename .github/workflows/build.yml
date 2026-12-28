@@ -19,7 +19,8 @@ concurrency:
 # may mount it or expose it through a symlink. Rustup is not concurrency-safe,
 # so install steps hold a lock in the rustup home and disable proxy auto-install.
 # Stable installs also repair rustfmt/clippy: rustup can report an inherited
-# toolchain unchanged even when one of those components is missing.
+# toolchain unchanged even when a component binary is missing, so readiness is
+# checked with `rustup which` and a fresh reinstall is used when necessary.
 env:
   RUSTUP_PERMIT_COPY_RENAME: "1"
   RUSTUP_AUTO_INSTALL: "0"
@@ -95,9 +96,20 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
+          stable_components_ready() {
+            rustup which rustfmt --toolchain stable >/dev/null 2>&1 &&
+              rustup which cargo-clippy --toolchain stable >/dev/null 2>&1
+          }
           install_stable() {
-            rustup default stable &&
-              rustup component add rustfmt clippy --toolchain stable
+            rustup default stable || return 1
+            rustup component add rustfmt clippy --toolchain stable || return 1
+            if ! stable_components_ready; then
+              rustup toolchain uninstall stable || return 1
+              rustup toolchain install stable --no-self-update --profile default --component rustfmt,clippy || return 1
+              rustup default stable || return 1
+              stable_components_ready || return 1
+            fi
+            return 0
           }
           if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
@@ -151,9 +163,20 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
+          stable_components_ready() {
+            rustup which rustfmt --toolchain stable >/dev/null 2>&1 &&
+              rustup which cargo-clippy --toolchain stable >/dev/null 2>&1
+          }
           install_stable() {
-            rustup default stable &&
-              rustup component add rustfmt clippy --toolchain stable
+            rustup default stable || return 1
+            rustup component add rustfmt clippy --toolchain stable || return 1
+            if ! stable_components_ready; then
+              rustup toolchain uninstall stable || return 1
+              rustup toolchain install stable --no-self-update --profile default --component rustfmt,clippy || return 1
+              rustup default stable || return 1
+              stable_components_ready || return 1
+            fi
+            return 0
           }
           if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
@@ -227,9 +250,20 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
+          stable_components_ready() {
+            rustup which rustfmt --toolchain stable >/dev/null 2>&1 &&
+              rustup which cargo-clippy --toolchain stable >/dev/null 2>&1
+          }
           install_stable() {
-            rustup default stable &&
-              rustup component add rustfmt clippy --toolchain stable
+            rustup default stable || return 1
+            rustup component add rustfmt clippy --toolchain stable || return 1
+            if ! stable_components_ready; then
+              rustup toolchain uninstall stable || return 1
+              rustup toolchain install stable --no-self-update --profile default --component rustfmt,clippy || return 1
+              rustup default stable || return 1
+              stable_components_ready || return 1
+            fi
+            return 0
           }
           if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
@@ -296,9 +330,20 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
+          stable_components_ready() {
+            rustup which rustfmt --toolchain stable >/dev/null 2>&1 &&
+              rustup which cargo-clippy --toolchain stable >/dev/null 2>&1
+          }
           install_stable() {
-            rustup default stable &&
-              rustup component add rustfmt clippy --toolchain stable
+            rustup default stable || return 1
+            rustup component add rustfmt clippy --toolchain stable || return 1
+            if ! stable_components_ready; then
+              rustup toolchain uninstall stable || return 1
+              rustup toolchain install stable --no-self-update --profile default --component rustfmt,clippy || return 1
+              rustup default stable || return 1
+              stable_components_ready || return 1
+            fi
+            return 0
           }
           if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
@@ -354,9 +399,20 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           }
           source "$HOME/.cargo/env"
+          stable_components_ready() {
+            rustup which rustfmt --toolchain stable >/dev/null 2>&1 &&
+              rustup which cargo-clippy --toolchain stable >/dev/null 2>&1
+          }
           install_stable() {
-            rustup default stable &&
-              rustup component add rustfmt clippy --toolchain stable
+            rustup default stable || return 1
+            rustup component add rustfmt clippy --toolchain stable || return 1
+            if ! stable_components_ready; then
+              rustup toolchain uninstall stable || return 1
+              rustup toolchain install stable --no-self-update --profile default --component rustfmt,clippy || return 1
+              rustup default stable || return 1
+              stable_components_ready || return 1
+            fi
+            return 0
           }
           if ! install_stable; then
             if [ -d "$RUSTUP_HOME" ]; then
