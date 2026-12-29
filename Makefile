@@ -35,7 +35,7 @@ test:
 test-js:
 	node --test ltengine/resources/static/inst-trans.test.js
 
-# DOM regression test for the benchmark report's expandable rows: runs
+# DOM regression test for the benchmark report's expandable rows and chart: runs
 # the template's ACTUAL expandable-rows <script> portion in jsdom and
 # asserts the click toggle (file-based, no server needed). jsdom comes
 # from smoke/node_modules — the same dependency as the `smoke` target

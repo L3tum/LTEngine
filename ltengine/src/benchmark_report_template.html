@@ -7,7 +7,7 @@
 <style>
     body {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        max-width: 1000px;
+        max-width: 1280px;
         margin: 0 auto;
         padding: 20px;
         background: #f5f5f5;
@@ -22,7 +22,17 @@
         margin-bottom: 20px;
     }
     .summary p { margin: 6px 0; }
-    canvas { display: block; margin: 20px auto; }
+    .chart-scroll {
+        overflow-x: auto;
+        padding-bottom: 8px;
+    }
+    canvas {
+        display: block;
+        width: 100%;
+        min-width: 960px;
+        height: auto;
+        margin: 20px 0;
+    }
     table {
         width: 100%;
         border-collapse: collapse;
@@ -54,25 +64,40 @@
     .detail {
         display: none;
         background: #f0f7ff;
-        border-left: 3px solid #0077cc;
-        margin: 8px 0;
-        padding: 12px;
+        padding: 0;
         font-size: 0.95em;
     }
-    .detail.show { display: block; }
-    .detail label {
-        font-weight: 600;
-        display: block;
-        margin-top: 6px;
+    /* A detail row is a table cell, not a block: keep the table layout
+       intact while revealing its inner three-column grid. */
+    .detail.show { display: table-cell; }
+    .detail-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 20px;
+        padding: 16px;
+        border-left: 3px solid #0077cc;
     }
-    .detail span {
+    .detail-item { min-width: 0; }
+    .detail-label {
         display: block;
-        margin-bottom: 4px;
+        font-weight: 600;
+        margin-bottom: 6px;
+    }
+    .detail-text {
+        display: block;
         white-space: pre-wrap;
+        overflow-wrap: anywhere;
         word-break: break-word;
     }
     .green { color: #22c55e; font-weight: 600; }
     .red { color: #ef4444; font-weight: 600; }
+    @media (max-width: 700px) {
+        body { padding: 12px; }
+        .detail-grid {
+            grid-template-columns: 1fr;
+            gap: 14px;
+        }
+    }
 </style>
 </head>
 <body>
@@ -86,7 +111,9 @@
 </div>
 
 <h2>BLEU Scores (per test)</h2>
-<canvas id="bleuChart" width="800" height="300"></canvas>
+<div class="chart-scroll">
+<canvas id="bleuChart" width="1200" height="500" role="img" aria-label="BLEU score for each benchmark item; X-axis labels show source and target languages"></canvas>
+</div>
 
 <h2>Test Results</h2>
 <table>
@@ -110,24 +137,46 @@
 // Bar chart for BLEU scores
 (function() {
     const canvas = document.getElementById('bleuChart');
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;
     const data = [{__data__}];
     const labels = [{__labels__}];
-    const barWidth = (canvas.width - 40) / data.length;
+    if (data.length === 0) return;
+
+    // The report can contain dozens of language pairs. Reserve a tall
+    // label gutter and rotate each label vertically so adjacent pairs
+    // never collide on the X axis. The canvas is wider and taller than
+    // the old fixed 800x300 chart; CSS scales it up on desktop and the
+    // surrounding region scrolls horizontally on narrow screens.
+    const padding = { top: 32, right: 24, bottom: 170, left: 40 };
+    const plotWidth = canvas.width - padding.left - padding.right;
+    const plotHeight = canvas.height - padding.top - padding.bottom;
+    const barWidth = plotWidth / data.length;
+    const barPadding = Math.min(4, barWidth * 0.2);
     const maxVal = 1.0;
-    const padding = 20;
-    const barPadding = 4;
     data.forEach((val, i) => {
-        const barHeight = (val / maxVal) * (canvas.height - padding * 2);
-        const x = padding + i * barWidth + barPadding / 2;
-        const y = canvas.height - padding - barHeight;
+        const barHeight = (val / maxVal) * plotHeight;
+        const x = padding.left + i * barWidth + barPadding / 2;
+        const y = padding.top + plotHeight - barHeight;
+        const centerX = x + (barWidth - barPadding) / 2;
         ctx.fillStyle = `hsl(${val * 120}, 70%, 60%)`;
         ctx.fillRect(x, y, barWidth - barPadding, barHeight);
         ctx.fillStyle = '#666';
         ctx.font = '10px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(val.toFixed(2), x + (barWidth - barPadding) / 2, y - 5);
-        ctx.fillText(labels[i], x + (barWidth - barPadding) / 2, canvas.height - padding + 15);
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(val.toFixed(2), centerX, y - 6);
+
+        ctx.save();
+        ctx.translate(centerX, canvas.height - 20);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = '#666';
+        ctx.font = '14px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labels[i] || String(i + 1), 0, 0);
+        ctx.restore();
     });
 })();
 

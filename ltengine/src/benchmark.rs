@@ -740,9 +740,17 @@ pub(crate) fn render_html_report(run: &BenchmarkRun) -> String {
 </tr>
 <tr>
 <td colspan="7" class="detail">
-<label>Source:</label><span>{}</span>
-<label>Reference:</label><span>{}</span>
-<label>LLM Translation:</label><span>{}</span>
+<div class="detail-grid">
+<div class="detail-item">
+<span class="detail-label">Source:</span><span class="detail-text">{}</span>
+</div>
+<div class="detail-item">
+<span class="detail-label">Reference:</span><span class="detail-text">{}</span>
+</div>
+<div class="detail-item">
+<span class="detail-label">LLM Translation:</span><span class="detail-text">{}</span>
+</div>
+</div>
 </td>
 </tr>"#,
                 r.idx,

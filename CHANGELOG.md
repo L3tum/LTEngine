@@ -6,6 +6,13 @@ All notable changes to LTEngine are documented in this file.
 
 ### Changed
 
+- **Improved the benchmark HTML report layout**: expanded Source, Reference,
+  and LLM Translation panels now sit side by side in a responsive three-column
+  grid on desktop (stacking on narrow screens), while detail rows retain their
+  table-cell layout. The BLEU chart uses a larger 1200×500 drawing surface,
+  vertically rotated X-axis language-pair labels, and horizontal scrolling on
+  narrow screens. The jsdom DOM test executes the chart with 32 labels and
+  pins the non-overlapping label slots and expandable-row table layout.
 - **Replaced the hand-written embedded benchmark references** with a
   32-item subset of the public FLORES-200 `devtest` split. Each source and
   reference is copied from the same aligned upstream line, covering four

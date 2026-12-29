@@ -218,6 +218,20 @@ async fn test_run_benchmark_html_mode_writes_substituted_report() {
     // One clickable summary row per dataset item.
     let rows = html.matches("class=\"clickable\"").count();
     assert_eq!(rows, embedded_dataset_len(), "one row per item");
+    let detail_grids = html.matches("class=\"detail-grid\"").count();
+    assert_eq!(
+        detail_grids,
+        embedded_dataset_len(),
+        "each expanded item must use the three-column detail grid"
+    );
+    assert!(
+        html.contains("width=\"1200\" height=\"500\""),
+        "the BLEU chart must use the larger drawing surface"
+    );
+    assert!(
+        html.contains("ctx.rotate(-Math.PI / 2)"),
+        "chart labels must be rotated to avoid X-axis overlap"
+    );
 
     // Restore or clean up.
     match pre_existing {
@@ -1388,6 +1402,15 @@ async fn test_run_benchmark_endpoint_success_serves_html_report_without_csp() {
         rows,
         embedded_dataset_len(),
         "one row per embedded dataset item"
+    );
+    assert_eq!(
+        html.matches("class=\"detail-grid\"").count(),
+        embedded_dataset_len(),
+        "the web report must render the three-column detail grid for every item"
+    );
+    assert!(
+        html.contains("width=\"1200\" height=\"500\"") && html.contains("ctx.rotate(-Math.PI / 2)"),
+        "the web report must include the larger, rotated-label chart"
     );
     // No unsubstituted template placeholder survived.
     assert!(

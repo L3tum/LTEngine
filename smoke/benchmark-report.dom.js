@@ -15,11 +15,10 @@
 // a TypeError on every row click. This test clicks the real cell and
 // asserts the show/expanded toggle works in both directions.
 //
-// Deliberately `runScripts: 'outside-only'` (not 'dangerously'): the
-// template's inline chart IIFE calls canvas.getContext('2d'), which
-// jsdom cannot satisfy without the `canvas` package and would throw
-// before the expandable-rows code ran. We eval only the expandable-rows
-// portion ourselves, so the chart script never runs here.
+// Deliberately `runScripts: 'outside-only'` (not 'dangerously'). The
+// expandable-rows portion is evaluated directly; the chart IIFE is tested
+// separately below with a mocked 2D context so jsdom does not need the
+// optional `canvas` package.
 //
 // File-based — no server needed. jsdom comes from smoke/node_modules
 // (the same dependency as the browser smoke test: `npm install` in
@@ -61,9 +60,17 @@ const SAMPLE_ROWS = [
     '</tr>',
     '<tr>',
     '<td colspan="7" class="detail">',
-    '<label>Source:</label><span>Hello, world.</span>',
-    '<label>Reference:</label><span>Hola, mundo.</span>',
-    '<label>LLM Translation:</label><span>Hola, mundo.</span>',
+    '<div class="detail-grid">',
+    '<div class="detail-item">',
+    '<span class="detail-label">Source:</span><span class="detail-text">Hello, world.</span>',
+    '</div>',
+    '<div class="detail-item">',
+    '<span class="detail-label">Reference:</span><span class="detail-text">Hola, mundo.</span>',
+    '</div>',
+    '<div class="detail-item">',
+    '<span class="detail-label">LLM Translation:</span><span class="detail-text">Hola, mundo.</span>',
+    '</div>',
+    '</div>',
     '</td>',
     '</tr>'
 ].join('\n');
@@ -121,6 +128,20 @@ const cell = window.document.querySelector('.clickable');
 check('the sample header row carries a .clickable cell', !!cell);
 const detail = window.document.querySelector('.detail');
 check('the sample detail row carries a .detail cell (sibling of the header row)', !!detail);
+const detailGrid = detail && detail.querySelector('.detail-grid');
+const detailItems = detail ? detail.querySelectorAll('.detail-item') : [];
+check(
+    'detail content is grouped into three Source/Reference/Translation panels',
+    detailItems.length === 3 && !!detailGrid,
+    'the detail row must contain one .detail-item per translation field'
+);
+check(
+    'the desktop detail layout is a three-column CSS grid',
+    !!detailGrid &&
+        window.getComputedStyle(detailGrid).display === 'grid' &&
+        window.getComputedStyle(detailGrid).gridTemplateColumns.includes('repeat(3'),
+    'the detail grid must use three tracks on desktop'
+);
 
 // Click 1: the detail row must show and the cell must be marked expanded.
 cell.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -128,6 +149,11 @@ check(
     'first click shows the detail row',
     detail && detail.classList.contains('show'),
     `detail classes: ${detail && Array.from(detail.classList).join(' ')}`
+);
+check(
+    'showing the detail row preserves table-cell layout',
+    detail && window.getComputedStyle(detail).display === 'table-cell',
+    `computed display: ${detail && window.getComputedStyle(detail).display}`
 );
 check(
     'first click marks the cell expanded',
@@ -148,8 +174,56 @@ check(
     `cell classes: ${Array.from(cell.classList).join(' ')}`
 );
 
+// Exercise the actual chart IIFE with a mocked 2D context. jsdom has no
+// canvas implementation, so provide only the drawing methods used by the
+// template and record the label transforms. Thirty-two items mirror the
+// embedded dataset and make the old overlapping-X-axis shape executable.
+const chartDom = new JSDOM(html, { runScripts: 'outside-only' });
+const chartWindow = chartDom.window;
+const rotations = [];
+const labelXPositions = [];
+chartWindow.HTMLCanvasElement.prototype.getContext = () => ({
+    fillRect() {},
+    fillText() {},
+    save() {},
+    translate(x) {
+        labelXPositions.push(x);
+    },
+    rotate(angle) {
+        rotations.push(angle);
+    },
+    restore() {}
+});
+const chartData = Array.from({ length: 32 }, (_, i) => (i % 11) / 10);
+const chartLabels = Array.from({ length: 32 }, (_, i) => `"Pair ${i + 1}"`);
+const chartScript = scriptContent
+    .substring(0, rowsMarker)
+    .replace('const data = [1];', `const data = [${chartData.join(',')}];`)
+    .replace('const labels = ["1"];', `const labels = [${chartLabels.join(',')}];`);
+chartWindow.eval(chartScript);
+const chartCanvas = chartWindow.document.getElementById('bleuChart');
+check(
+    'the chart uses a larger drawing surface',
+    chartCanvas.width >= 1200 && chartCanvas.height >= 500,
+    `canvas dimensions: ${chartCanvas.width}x${chartCanvas.height}`
+);
+check(
+    'all 32 X-axis labels are rotated vertically',
+    rotations.length === 32 && rotations.every((angle) => angle === -Math.PI / 2),
+    `rotation count: ${rotations.length}`
+);
+const sortedLabelX = [...labelXPositions].sort((a, b) => a - b);
+const minimumLabelGap = sortedLabelX
+    .slice(1)
+    .reduce((minimum, x, i) => Math.min(minimum, x - sortedLabelX[i]), Infinity);
+check(
+    'the 32 rotated labels have non-overlapping horizontal slots',
+    labelXPositions.length === 32 && minimumLabelGap >= 12,
+    `label positions: ${labelXPositions.length}, minimum gap: ${minimumLabelGap}`
+);
+
 if (failures.length > 0) {
     console.error(`\nDOM TEST FAILED (${failures.length} check(s)): ${failures.join('; ')}`);
     process.exit(1);
 }
-console.log('\nDOM TEST PASSED — expandable rows toggle correctly.');
+console.log('\nDOM TEST PASSED — expandable rows and chart layout are correct.');
