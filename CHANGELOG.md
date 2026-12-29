@@ -4,6 +4,17 @@ All notable changes to LTEngine are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Replaced the hand-written embedded benchmark references** with a
+  32-item subset of the public FLORES-200 `devtest` split. Each source and
+  reference is copied from the same aligned upstream line, covering four
+  source texts in each of English, Spanish, French, German, Danish, Japanese,
+  simplified Chinese, and Russian. `ltengine/benchmark_dataset.md` records the
+  archive SHA-256, exact line mapping, attribution, and CC BY-SA 4.0 license;
+  a MIRI-safe regression test validates the embedded corpus's JSON shape,
+  non-empty trimmed fields, and supported language codes.
+
 ### Added
 
 - **`index-translate` translation syntax** (index-translate prompt

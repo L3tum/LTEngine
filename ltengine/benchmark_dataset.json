@@ -1,194 +1,194 @@
 [
   {
-    "source": "Hello, world!",
+    "source": "The Report is highly critical of almost every aspect of the present policy of the Executive towards Iraq and it urges an immediate change of direction.",
     "source_language": "en",
     "target_language": "es",
-    "reference": "¡Hola, mundo!"
+    "reference": "El informe es sumamente crítico con prácticamente cada aspecto de la política vigente del poder ejecutivo en Irak, y apela a un cambio inmediato de dirección."
   },
   {
-    "source": "Good morning, how are you?",
+    "source": "If you visit the Arctic or Antarctic areas in the winter you will experience the polar night, which means that the sun doesn't rise above the horizon.",
     "source_language": "en",
     "target_language": "fr",
-    "reference": "Bonjour, comment allez-vous ?"
+    "reference": "Si vous visitez les régions arctiques ou antarctiques en hiver, vous pourrez découvrir la nuit polaire, durant laquelle le soleil ne se lève pas au-dessus de l'horizon."
   },
   {
-    "source": "The quick brown fox jumps over the lazy dog.",
+    "source": "Siminoff said sales boosted after his 2013 appearance in a Shark Tank episode where the show panel declined funding the startup.",
     "source_language": "en",
     "target_language": "de",
-    "reference": "Der schnelle braune Fuchs springt über den faulen Hund."
+    "reference": "Siminoff sagte, die Verkäufe seien nach seinem Auftritt in einer Folge von „Shark Tank“ im Jahre 2013 stark gestiegen, obwohl die Jury der Sendung die Finanzierung seines Start-ups abgelehnt hatte."
   },
   {
-    "source": "Knowledge is power.",
+    "source": "Duty free shopping is the opportunity to buy goods exempted from taxes and excises at certain locations.",
     "source_language": "en",
+    "target_language": "ja",
+    "reference": "免税ショッピングとは、特定の場所で消費税や物品税が免税された商品を買い物できる機会のことです。"
+  },
+  {
+    "source": "El chocolate caliente está a la altura de los estándares belgas. Los jugos frutales son costosos, pero deliciosos.",
+    "source_language": "es",
+    "target_language": "en",
+    "reference": "The hot chocolate is up to Belgian standards. Fruit juices are pricey but excellent."
+  },
+  {
+    "source": "Se descubrió que el sol se regía por los mismos principios básicos que otras estrellas: los únicos factores que impulsaban su actividad dentro del sistema eran su luminosidad y su rotación.",
+    "source_language": "es",
+    "target_language": "fr",
+    "reference": "Ils ont constaté que le Soleil fonctionnait selon les mêmes principes de base que les autres étoiles. L'activité de toutes les étoiles du système est déterminée par leur luminosité, leur rotation et rien d'autre."
+  },
+  {
+    "source": "Luego de que los funcionarios corroboran la identidad quien se presenta a votar, éste ingresa el sobre en la urna y firma el listado de votantes.",
+    "source_language": "es",
     "target_language": "da",
-    "reference": "Viden er magt."
+    "reference": "Når embedsmænd har verificeret vælgerens identitet, lægger vælgeren kuverten i stemmeurnen og underskriver afstemningslisten."
   },
   {
-    "source": "Je suis étourdi.",
+    "source": "Si tiene antojo de pasteles pequeños pero sabrosos, pruebe el Berliner, también llamado Pfannkuchen o Krapfen, según la región.",
+    "source_language": "es",
+    "target_language": "zh",
+    "reference": "如果你想来点风味浓郁的小点心，可以试试果酱包，这种甜点在不同地区有不同的称呼，如 Berliner、Pfannkuchen、Krapfen。"
+  },
+  {
+    "source": "La capitale de la Moldavie est Chişinău. La langue locale est le roumain, mais le russe est très répandu.",
     "source_language": "fr",
     "target_language": "en",
-    "reference": "I am dazed."
+    "reference": "The capital of Moldova is Chişinău. The local language is Romanian, but Russian is widely used."
   },
   {
-    "source": "L'avenir appartient à ceux qui croient à la beauté de leurs rêves.",
+    "source": "Danius a déclaré : « En ce moment, nous ne faisons rien. J'ai appelé et envoyé des courriels à son plus proche collaborateur et j'ai reçu des réponses très amicales. Pour l'instant, c'est certainement suffisant. »",
     "source_language": "fr",
-    "target_language": "es",
-    "reference": "El futuro pertenece a aquellos que creen en la belleza de sus sueños."
+    "target_language": "de",
+    "reference": "Danius sagte: „Im Moment unternehmen wir nichts. Ich habe seinen engsten Mitarbeiter angerufen und ihm E-Mails geschickt und sehr freundliche Antworten erhalten. Das ist vorläufig genug.“"
   },
   {
-    "source": "Wie geht es Ihnen?",
+    "source": "Les photographes ont ensuite pris la place d'une dame âgée qui avait besoin d'aller aux toilettes. Mendoza a été abattue.",
+    "source_language": "fr",
+    "target_language": "ja",
+    "reference": "写真家たちはご不浄に行きたがった高齢の女性の身代わりとなった。メンドーサ容疑者は銃殺された。"
+  },
+  {
+    "source": "La culture de travail japonaise est plus hiérarchique et formelle que celle à laquelle les Occidentaux peuvent être habitués.",
+    "source_language": "fr",
+    "target_language": "ru",
+    "reference": "Японская культура труда иерархичнее и формальнее того, к чему привыкли жители Запада."
+  },
+  {
+    "source": "Wir stimmen mit der Aussage des USOC überein, dass den Interessen unserer Athleten und Vereine und ihres Sports besser gedient ist, wenn wir innerhalb unserer Organisation sinnvolle Veränderungen vorantreiben, anstatt eine Dezertifizierung vorzunehmen.",
     "source_language": "de",
     "target_language": "en",
-    "reference": "How are you?"
+    "reference": "We agree with the USOC's statement that the interests of our athletes and clubs, and their sport, may be better served by moving forward with meaningful change within our organization, rather than decertification."
   },
   {
-    "source": "Die Welt ist ein Buch, und wer nicht reist, liest nur eine Seite.",
+    "source": "Ring hat außerdem eine Rechtsstreitigkeit mit der konkurrierenden Sicherheitsfirma ADT Corporation beigelegt.",
     "source_language": "de",
-    "target_language": "fr",
-    "reference": "Le monde est un livre, et celui qui ne voyage pas n'en lit qu'une page."
+    "target_language": "es",
+    "reference": "Ring también llegó a un acuerdo en el litigio con la compañía de seguridad de la competencia, ADT Corporation."
   },
   {
-    "source": "El tiempo es oro.",
-    "source_language": "es",
-    "target_language": "en",
-    "reference": "Time is gold."
+    "source": "Die Eigenschaften, die eine Subkultur als solche abgrenzen, können sprachlicher, ästhetischer, religiöser, politischer, sexueller oder geographischer Natur oder eine Kombination dieser Faktoren sein.",
+    "source_language": "de",
+    "target_language": "da",
+    "reference": "De kvaliteter, der regulerer en subkultur som værende særskilt, kan være sproglige, æstetiske, religiøse, politiske, seksuelle, geografiske eller en kombination af flere faktorer."
   },
   {
-    "source": "Hasta la vista, baby.",
-    "source_language": "es",
-    "target_language": "en",
-    "reference": "See you later, baby."
+    "source": "Dort gibt es seltene Fauna wie europäische Braunbären, Wölfe, Adler, Eulen, Luchse, Wildkatzen und Auerhühner sowie viele generell häufiger vorkommende Arten.",
+    "source_language": "de",
+    "target_language": "zh",
+    "reference": "在那里可以看到欧洲棕熊、狼、鹰、猫头鹰、猞猁、野猫和松鸡等稀有动物以及许多更常见的物种"
   },
   {
-    "source": "Det er aldrig for sent at begynde forfra.",
+    "source": "Dr. Ehud Ur, professor i medicin på Dalhousie University i Halifax, Nova Scotia, og formand for den kliniske og videnskabelige afdeling af Canadian Diabetes Association, advarede om at forskningen stadig er i dens tidlige stadier.",
     "source_language": "da",
     "target_language": "en",
-    "reference": "It's never too late to start over."
+    "reference": "Dr. Ehud Ur, professor of medicine at Dalhousie University in Halifax, Nova Scotia and chair of the clinical and scientific division of the Canadian Diabetes Association cautioned that the research is still in its early days."
   },
   {
-    "source": "Kærlighed er en drøm, der aldrig falmer.",
+    "source": "Det forventes, at de fleste billetter til begivenheden vil koste mellem ¥2.500 og ¥130.000, hvor typiske billetter koster omkring ¥7.000.",
+    "source_language": "da",
+    "target_language": "fr",
+    "reference": "On s'attend à ce que la plupart des billets d'événements coûtent entre 2 500 et 130 000 yens, les billets typiques coûtant environ 7 000 yens."
+  },
+  {
+    "source": "Rings CEO Jamie Siminoff har tidligere udtalt, at virksomheden startede da hans dørklokke ikke kunne høres fra hans værksted i garagen.",
     "source_language": "da",
     "target_language": "es",
-    "reference": "El amor es un sueño que nunca se desvanece."
+    "reference": "Con anterioridad, el director ejecutivo de Ring, Jamie Siminoff, mencionó que la compañía había iniciado a raíz de que el timbre de su entrada no podía oírse desde la tienda que tenía montada en su garaje."
   },
   {
-    "source": "こんにちは、世界！",
+    "source": "Mens en forsøgsvaccine ser ud til at kunne reducere dødeligheden af ebola, har der indtil nu ikke været nogen lægemidler der har påvist, at de kan bruges til at behandle en eksisterende infektion.",
+    "source_language": "da",
+    "target_language": "ja",
+    "reference": "実験的なワクチンでエボラの死亡率が減るように見えますが、今までのところ、既存の感染症の治療に適しているとはっきり実証された薬剤はありません。"
+  },
+  {
+    "source": "木曜日に学術雑誌「サイエンス」誌に発表された研究で、エクアドルのガラパゴス諸島で新種の鳥類が生まれていたことが報告されました。",
     "source_language": "ja",
     "target_language": "en",
-    "reference": "Hello, world!"
+    "reference": "A study published on Thursday in the journal Science reported on formation of a new bird species on the Ecuadorean Galápagos Islands."
   },
   {
-    "source": "猫は幸せそうな顔をしている。",
+    "source": "体内時計は、外部からの合図がなくても、一定期間、自由に循環し続ける自立的発振器です。",
     "source_language": "ja",
-    "target_language": "en",
-    "reference": "The cat has a happy face."
+    "target_language": "zh",
+    "reference": "生物钟是能够自我维持的摆动装置，即使在没有外界提示的情况下，也会持续一段时间自由运转的周期。"
   },
   {
-    "source": "人生は旅だ。",
+    "source": "原則として、チベット仏教は非常にシンプルです。クンダリーニヨガ、瞑想、そしてすべてを慈しむ愛の道で構成されています。",
     "source_language": "ja",
     "target_language": "fr",
-    "reference": "La vie est un voyage."
+    "reference": "En principe, le bouddhisme tibétain est très simple. Il se compose du Kundalini Yoga, de la méditation et de la voie de l'amour universel."
   },
   {
-    "source": "你好，世界！",
+    "source": "当初、彼はグレート・ヤーマスにあるジェームズ・パジェット病院に入院していました。",
+    "source_language": "ja",
+    "target_language": "de",
+    "reference": "Er wurde zunächst in das James Paget Krankenhaus in Great Yarmouth eingeliefert."
+  },
+  {
+    "source": "在 2010 年联邦大选之前曾对 1,400 名受访者做过调查，受访者中反对澳大利亚成为共和国的人数自 2008 年以来增长了 8%。",
     "source_language": "zh",
     "target_language": "en",
-    "reference": "Hello, world!"
+    "reference": "Out of 1,400 people polled prior to the 2010 federal election, those who oppose Australia becoming a republic grew by 8 per cent since 2008."
   },
   {
-    "source": "生活就像一盒巧克力。",
+    "source": "在 PALM 实验中，ZMapp 用作参照。也就是科学家将其作为基线，把其他三种治疗方法与之作比较。",
     "source_language": "zh",
-    "target_language": "en",
-    "reference": "Life is like a box of chocolates."
+    "target_language": "ja",
+    "reference": "PALM試験では、ZMappは対照薬として使用され、科学者たちはZMappを基準として、他の3つの治療法と比較しました。"
   },
   {
-    "source": "時間就是金钱。",
+    "source": "自给农业是一种简单且通常是有机的系统，利用该生态区内保存的本地种子，与农作物轮作或其他相对简单的技术相结合，从而最大限度地提高产量。",
     "source_language": "zh",
     "target_language": "es",
-    "reference": "El tiempo es dinero."
+    "reference": "La agricultura de subsistencia es una práctica sencilla, generalmente orgánica, que combina el uso de semillas almacenadas originarias de la región ecológica con la rotación de cultivos u otros métodos comparativamente simples para maximizar la producción."
   },
   {
-    "source": "Привет, мир!",
+    "source": "两种流行的内容理论，分别是马斯洛的需求层次理论和赫茨贝格的双因素理论。",
+    "source_language": "zh",
+    "target_language": "ru",
+    "reference": "Две популярные теории о контенте — это \"Пирамида потребностей по Маслоу\" и \"Двухфакторная теория мотивации Герцберга\"."
+  },
+  {
+    "source": "Например, самый распространённый в мире формат для статических фотографий — 35 мм, и именно этот размер был доминирующим размером плёнки на закате аналоговой эры.",
     "source_language": "ru",
     "target_language": "en",
-    "reference": "Hello, world!"
+    "reference": "For example, the most common still image photography format in the world is 35mm, which was the dominant film size at the close of the analog film era."
   },
   {
-    "source": "Книги — это зеркала: в них видно только лицо человека.",
-    "source_language": "ru",
-    "target_language": "en",
-    "reference": "Books are mirrors: you only see a face."
-  },
-  {
-    "source": "Знание — сила.",
+    "source": "\"Теперь у нас есть четырёхмесячные мыши, у которых больше нет диабета\", — добавил он.",
     "source_language": "ru",
     "target_language": "de",
-    "reference": "Wissen ist Macht."
+    "reference": "„Wir haben jetzt 4 Monate alte Mäuse, die Diabetes hatten und jetzt keinen mehr haben“, fügte er hinzu."
   },
   {
-    "source": "Tome la decisión de ser feliz.",
-    "source_language": "es",
-    "target_language": "fr",
-    "reference": "Prenez la décision d'être heureux."
-  },
-  {
-    "source": "Le mieux est l'ennemi du bien.",
-    "source_language": "fr",
-    "target_language": "en",
-    "reference": "The best is the enemy of the good."
-  },
-  {
-    "source": "When you reach the end of your rope, tie a knot in it and hang on. The most beautiful people we've known have been those who have known suffering, known loss, known struggle, known grief, known from within, and have found their way back.",
-    "source_language": "en",
-    "target_language": "es",
-    "reference": "Cuando llegues al final de tu hilo, haz un nudo y colgátele. Las personas más hermosas que hemos conocido han sido aquellas que han conocido el sufrimiento, han conocido la pérdida, han conocido la lucha, han conocido el duelo, han conocido desde dentro, y han encontrado su camino de regreso."
-  },
-  {
-    "source": "Il est difficile d'écrire la vérité, car la vérité est un labyrinthe sans porte de sortie, et ceux qui tentent de la décrire tombent dans des pièges de langage qui la transforment en mensonge.",
-    "source_language": "fr",
-    "target_language": "en",
-    "reference": "It is difficult to write the truth, because the truth is a labyrinth without an exit, and those who try to describe it fall into language traps that turn it into a lie."
-  },
-  {
-    "source": "Was wir in unserer Kindheit hören und sehen, prägt uns unser ganzes Leben lang, und wir tragen diese Bilder wie unsichtbare Lasten mit uns, selbst wenn wir längst vergessen haben, wo wir sie aufgesammelt haben.",
-    "source_language": "de",
-    "target_language": "en",
-    "reference": "What we hear and see in our childhood shapes us for the rest of our lives, and we carry these images like invisible burdens with us, even though we have long forgotten where we gathered them."
-  },
-  {
-    "source": "Hun forstod endelig, at kærlighed ikke er noget, der sker for en, men noget, man selv må skabe dag for dag gennem handling, tålmodighed og mod.",
-    "source_language": "da",
-    "target_language": "en",
-    "reference": "She finally understood that love is not something that happens to you, but something you must create for yourself day by day through action, patience, and courage."
-  },
-  {
-    "source": "この世の全ての喜びは行動から生まれ、全ての喜びもまた行動から生まれる。行動に結びついていない喜びは、幻想でしかない。",
-    "source_language": "ja",
-    "target_language": "en",
-    "reference": "All the joys of this world come from action, and all joys also come from action. Joys unconnected to action are nothing but illusions."
-  },
-  {
-    "source": "我们都在寻找一个属于自己的故事，但有时最真实的故事就是那些被忽略的日常片段——清晨的一杯咖啡，傍晚的微风，以及深夜里的一盏孤灯。",
-    "source_language": "zh",
-    "target_language": "en",
-    "reference": "We are all searching for a story of our own, but sometimes the most real stories are those everyday fragments we overlook—a cup of coffee in the morning, a breeze in the evening, and a solitary lamp deep into the night."
-  },
-  {
-    "source": "Многие из нас проводят целые жизни, ожидая того, что может никогда не произойти, вместо того чтобы создать то, что действительно может изменить их судьбу прямо сейчас.",
+    "source": "Сам автомобиль убрали с места происшествия в тот же день примерно в 12:00 по Гринвичу.",
     "source_language": "ru",
-    "target_language": "en",
-    "reference": "Many of us spend entire lives waiting for something that may never happen, instead of creating what can truly change our destiny right now."
+    "target_language": "fr",
+    "reference": "Le véhicule lui-même a été enlevé du lieu de l'accident vers 12 h 00 GMT le même jour."
   },
   {
-    "source": "Ella sabía que el pasado siempre regresaba, no como un fantasma, sino como un eco suave que se deslizaba entre sus pensamientos, recordándole que el olvido es solo una ilusión. Por eso decidió que cada día sería un nuevo comienzo, un lienzo en blanco donde el destino aún no había escrito nada.",
-    "source_language": "es",
-    "target_language": "en",
-    "reference": "She knew that the past always returned, not like a ghost, but as a soft echo that slipped between her thoughts, reminding her that forgetting is only an illusion. That's why she decided that each day would be a new beginning, a blank canvas where destiny had not yet written anything."
-  },
-  {
-    "source": "Nous avons souvent tendance à penser que le bonheur est une destination, un endroit où l'on arrive un jour. Or il se révèle être un chemin, fait d'étapes incertaines, de regards échangés, et de silences complices.",
-    "source_language": "fr",
-    "target_language": "en",
-    "reference": "We often tend to think that happiness is a destination, a place where we eventually arrive. Yet it turns out to be a path, made of uncertain steps, of exchanged glances, and of complicit silences."
+    "source": "Как и некоторые другие эксперты, он сомневается, что диабет излечим, отмечая, что эти открытия не относятся к людям, у которых уже развился диабет 1 типа.",
+    "source_language": "ru",
+    "target_language": "da",
+    "reference": "Ligesom andre eksperter er han skeptisk over for, om diabetes kan kureres, og bemærker, at disse opdagelser ikke har nogen relevans for personer, som allerede har Type 1 diabetes."
   }
 ]

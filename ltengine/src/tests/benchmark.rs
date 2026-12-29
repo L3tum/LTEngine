@@ -111,6 +111,61 @@ fn test_find_ground_truth_language_lookup_paths() {
     assert_eq!(find_ground_truth_language("xx"), None);
 }
 
+/// The embedded corpus must remain usable by the benchmark deserializer:
+/// every entry has four non-empty text fields, trimmed text, and supported
+/// source/target language codes. `DEFAULT_DATASET` is compile-time embedded,
+/// so this validation needs neither a filesystem nor a network and is MIRI-safe.
+#[test]
+fn test_embedded_dataset_is_valid_parallel_corpus() {
+    let items: Vec<serde_json::Value> = serde_json::from_str(crate::benchmark::DEFAULT_DATASET)
+        .expect("embedded benchmark dataset must be valid JSON");
+    assert!(!items.is_empty(), "the embedded dataset must not be empty");
+
+    for (index, item) in items.iter().enumerate() {
+        let object = item
+            .as_object()
+            .unwrap_or_else(|| panic!("dataset item {} must be an object", index + 1));
+        for field in ["source", "reference", "source_language", "target_language"] {
+            let text = object
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| {
+                    panic!("dataset item {} is missing string field {field}", index + 1)
+                });
+            assert!(
+                !text.trim().is_empty(),
+                "dataset item {} has a blank {field}",
+                index + 1
+            );
+            assert_eq!(
+                text,
+                text.trim(),
+                "dataset item {} has surrounding whitespace in {field}",
+                index + 1
+            );
+        }
+
+        let source_language = item["source_language"].as_str().unwrap();
+        let target_language = item["target_language"].as_str().unwrap();
+        assert!(
+            find_ground_truth_language(source_language).is_some(),
+            "dataset item {} has unsupported source language {source_language}",
+            index + 1
+        );
+        assert!(
+            find_ground_truth_language(target_language).is_some(),
+            "dataset item {} has unsupported target language {target_language}",
+            index + 1
+        );
+        assert_ne!(
+            source_language,
+            target_language,
+            "embedded translation item {} must have distinct source and target languages",
+            index + 1
+        );
+    }
+}
+
 // Excluded under `cargo miri`: bleuscore's BLEU scoring runs on rayon,
 // whose crossbeam-epoch interior trips MIRI's experimental Stacked
 // Borrows model (a known third-party-unsafe false-positive class),

@@ -492,7 +492,7 @@ LTE_BENCHMARK=html LTE_DATASET=my_dataset.json ./target/release/ltengine --backe
 - `--benchmark text|html` — output mode: `text` prints a plain text report to stdout; `html` generates an HTML report (`benchmark_report.html`) in the current directory
 - `--dataset <path>` — path to a custom dataset JSON file (optional, uses a built-in default if not provided)
 
-The benchmark runs through a set of source texts with known translations, compares results using BLEU scoring, and reports overall quality metrics. The HTML report includes a table of per-language BLEU scores.
+The benchmark runs through a set of source texts with known translations, compares results using BLEU scoring, and reports overall quality metrics. The HTML report includes a table of per-language BLEU scores. The embedded default dataset is a 32-item subset of the publicly available [FLORES-200](https://github.com/facebookresearch/flores) `devtest` split, rather than hand-written references; see the [dataset provenance and license](ltengine/benchmark_dataset.md) for the exact upstream lines and verification details.
 
 ### Web Benchmark Page
 
@@ -513,6 +513,10 @@ frontend responses' own anti-framing layer) — the report's inline
 ships no JS libraries) — only execute without that CSP.
 
 ### Dataset Format
+
+The built-in default is the FLORES-200 subset documented in
+[ltengine/benchmark_dataset.md](ltengine/benchmark_dataset.md). Custom dataset
+files use the same format and remain independent of that embedded subset.
 
 Dataset files are JSON arrays of translation pairs:
 

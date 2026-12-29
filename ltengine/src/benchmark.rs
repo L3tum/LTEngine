@@ -97,8 +97,11 @@ pub(crate) fn benchmark_prompt(
 /// The embedded default benchmark dataset (shipped inside the binary)
 /// — the web endpoint's ONLY dataset source
 /// (`crate::benchmark_endpoint` feeds [`run_benchmark_core`] this).
-/// The CLI's `--dataset` file path is never reachable from HTTP,
-/// which would otherwise be an arbitrary-file-read primitive.
+/// It is a 32-item FLORES-200 `devtest` subset; its upstream lines,
+/// attribution, and CC BY-SA 4.0 license are documented in
+/// `benchmark_dataset.md`. The CLI's `--dataset` file path is never
+/// reachable from HTTP, which would otherwise be an arbitrary-file-read
+/// primitive.
 pub(crate) const DEFAULT_DATASET: &str = include_str!("../benchmark_dataset.json");
 
 /// Embedded HTML report template (shipped inside the binary).

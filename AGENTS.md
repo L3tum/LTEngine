@@ -55,6 +55,8 @@ LTEngine/
 ├── AGENTS.md               # this file
 ├── ltengine/               # the actual crate
 │   ├── Cargo.toml          # dependencies (no GPU features) + member lints (missing_docs, missing_debug_implementations)
+│   ├── benchmark_dataset.json  # embedded FLORES-200 devtest subset (32 aligned pairs)
+│   ├── benchmark_dataset.md   # upstream lines, attribution, license, and verification
 │   ├── build.rs            # embeds `./resources` via `static_files` into binary
 │   ├── resources/          # LTEngine frontend (originally based on LibreTranslate Vue2 + Materialize)
 │   └── src/
@@ -246,9 +248,10 @@ former monolithic `src/tests.rs`:
   runs `crate::app::build_app` — the exact builder `run_server` serves —
   pinning route presence, the 2 MiB JSON body cap, the static fall-through,
   and the security response headers)
-- `benchmark.rs` — benchmark-mode coverage (ground-truth language lookup +
-  mock-factory end-to-end runs: dataset parsing, per-item execution, provider
-  call counts, HTML report shape) plus the `POST /run_benchmark` endpoint
+- `benchmark.rs` — benchmark-mode coverage (ground-truth language lookup,
+  embedded-corpus shape/language validation, mock-factory end-to-end runs:
+  dataset parsing, per-item execution, provider call counts, HTML report shape)
+  plus the `POST /run_benchmark` endpoint
   (gate polarity matrix, form-urlencoded-only content-type dispatch,
   single-flight 409, fail-fast Abort-policy error mapping, and the no-CSP
   HTML report response shape)
